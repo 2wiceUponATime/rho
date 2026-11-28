@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 rho-cursor = { version = "0.1.0", path = "../rho-cursor" }
+rho-session = { version = "0.1.0", path = "../rho-session" }

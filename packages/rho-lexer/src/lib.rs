@@ -3,6 +3,7 @@
 use std::str::Chars;
 
 use rho_cursor::Cursor;
+use rho_session::parse::ParseSess;
 
 // Based on `rustc_ast::token::TokenKind`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +133,7 @@ pub enum TokenKind {
     Eof,
 }
 
-pub struct Lexer<'src> {
+pub struct Lexer<'psess, 'src> {
+    session: &'psess ParseSess,
     cursor: Cursor<Chars<'src>>,
 }

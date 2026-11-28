@@ -30,6 +30,7 @@ impl<T: Stream> Stream for &mut T {
     }
 }
 
+#[derive(Clone)]
 pub struct Cursor<T> {
     stream: T,
 }
