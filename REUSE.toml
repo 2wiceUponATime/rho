@@ -1,0 +1,13 @@
+version = 1
+
+[[annotations]]
+path = "packages/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Gabe Schrock"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["**/Cargo.toml", "**/Cargo.lock", ".gitignore"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Gabe Schrock"
+SPDX-License-Identifier = "CC0-1.0"

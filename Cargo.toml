@@ -1,3 +1,3 @@
 [workspace]
 resolver = "3"
-members = ["packages/rho-lexer"]
+members = ["packages/rho-cursor", "packages/rho-lexer"]
