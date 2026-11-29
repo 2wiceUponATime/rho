@@ -8,14 +8,14 @@ pub struct ParseSess {
 }
 
 impl ParseSess {
-    pub const fn new(diagnostics: RefCell<Diagnostics>, source_map: RefCell<SourceMap>) -> Self {
+    pub const fn new(diagnostics: Diagnostics, source_map: SourceMap) -> Self {
         Self {
-            diagnostics,
-            source_map,
+            diagnostics: RefCell::new(diagnostics),
+            source_map: RefCell::new(source_map),
         }
     }
 
-    pub fn diagnostic(&mut self, d: Diagnostic) {
+    pub fn diagnostic(&self, d: Diagnostic) {
         self.diagnostics.borrow_mut().push(d);
     }
 }
@@ -27,7 +27,9 @@ pub enum Level {
 }
 
 #[derive(Debug)]
-pub enum DiagnosticKind {}
+pub enum DiagnosticKind {
+    UnexpectedCharacters,
+}
 
 #[derive(Debug)]
 pub struct Diagnostic {
@@ -50,7 +52,7 @@ impl Diagnostic {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Diagnostics {
     pub diagnostics: Vec<Diagnostic>,
     pub max_level: Option<Level>,

@@ -6,6 +6,7 @@ pub struct SourceFile {
     pub start: BytePos,
     /// The [`BytePos`] that corresponds to the byte after the last byte of the file.
     pub end: BytePos,
+    /// The byte offsets of each newline within the file.
     lines: Vec<u32>,
 }
 
@@ -23,11 +24,16 @@ impl SourceFile {
     }
 }
 
+#[derive(Default)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
 }
 
 impl SourceMap {
+    pub const fn new() -> Self {
+        Self { files: vec![] }
+    }
+
     /// Returns a reference to the last file in the source map.
     #[inline]
     pub fn last_file(&self) -> Option<&SourceFile> {
@@ -43,10 +49,10 @@ impl SourceMap {
 
     /// Adds a [`SourceFile`] and returns a reference to it.
     #[inline]
-    pub fn add_file(&mut self, src: String, byte_len: u32) -> &SourceFile {
+    pub fn add_file(&mut self, src: String) -> &SourceFile {
         let start = self.last_end() + 1;
         self.files
-            .push(SourceFile::new(start, start + byte_len, src));
+            .push(SourceFile::new(start, start + src.len() as u32, src));
         self.files.last().unwrap()
     }
 

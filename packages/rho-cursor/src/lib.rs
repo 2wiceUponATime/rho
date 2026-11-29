@@ -4,44 +4,81 @@ pub trait Stream {
     type Item;
 
     fn next_item(&mut self) -> Option<Self::Item>;
+    fn remaining(&self) -> usize;
 }
 
 impl<'a, T> Stream for std::slice::Iter<'a, T> {
     type Item = &'a T;
 
+    #[inline]
     fn next_item(&mut self) -> Option<Self::Item> {
         self.next()
+    }
+
+    #[inline]
+    fn remaining(&self) -> usize {
+        self.as_slice().len()
     }
 }
 
 impl<'a> Stream for Chars<'a> {
     type Item = char;
 
+    #[inline]
     fn next_item(&mut self) -> Option<Self::Item> {
         self.next()
+    }
+
+    #[inline]
+    fn remaining(&self) -> usize {
+        self.as_str().len()
     }
 }
 
 impl<T: Stream> Stream for &mut T {
     type Item = T::Item;
 
+    #[inline]
     fn next_item(&mut self) -> Option<Self::Item> {
-        (*self).next_item()
+        (**self).next_item()
+    }
+
+    #[inline]
+    fn remaining(&self) -> usize {
+        (**self).remaining()
     }
 }
 
 #[derive(Clone)]
 pub struct Cursor<T> {
     stream: T,
+    total: usize,
 }
 
 impl<T> Cursor<T> {
-    pub fn new(stream: T) -> Self {
-        Self { stream }
+    pub fn into_inner(self) -> T {
+        self.stream
+    }
+
+    pub fn get_ref(&self) -> &T {
+        &self.stream
     }
 }
 
 impl<T: Stream> Cursor<T> {
+    #[inline]
+    pub fn new(stream: T) -> Self {
+        let total = stream.remaining();
+        Self { stream, total }
+    }
+
+    #[inline]
+    /// Returns the position of the cursor within the stream in the units used by
+    /// [`T::remaining`](Stream::remaining).
+    pub fn position(&self) -> usize {
+        self.total - self.stream.remaining()
+    }
+
     #[inline]
     /// Consumes and returns the next item from the stream. Returns [`None`] if the stream is
     /// empty.
@@ -71,5 +108,37 @@ impl<T: Stream> Cursor<T> {
         T::Item: Default,
     {
         self.stream.next_item().unwrap_or_default()
+    }
+
+    #[inline]
+    pub fn eat(&mut self, item: T::Item) -> bool
+    where
+        T: Clone,
+        T::Item: PartialEq,
+    {
+        let mut next = self.stream.clone();
+        if next.next_item() == Some(item) {
+            self.stream = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool)
+    where
+        T: Clone,
+    {
+        loop {
+            let mut next = self.stream.clone();
+            if let Some(item) = next.next_item()
+                && f(item)
+            {
+                self.stream = next;
+            } else {
+                break;
+            }
+        }
     }
 }
