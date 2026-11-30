@@ -1,8 +1,11 @@
 use std::{fs, path::PathBuf};
 
+use annotate_snippets::{Renderer, renderer::DecorStyle};
 use clap::{Args, Parser, Subcommand};
+use rho_errors::create_report;
 use rho_lexer::Lexer;
 use rho_session::parse::ParseSess;
+use rho_span::source_map::SourceLocation;
 
 #[derive(Parser)]
 struct Cli {
@@ -31,16 +34,23 @@ fn main() {
             let session = ParseSess::new();
             let mut source_map = session.source_map.borrow_mut();
             let file = if let Some(src) = input.src {
-                source_map.add_file(src)
+                source_map.add_file(src, SourceLocation::Virtual("<arg>".to_owned()))
             } else {
-                source_map
-                    .add_file(fs::read_to_string(input.file.unwrap()).expect("error reading file"))
+                let path = input.file.unwrap();
+                source_map.add_file(
+                    fs::read_to_string(&path).expect("error reading file"),
+                    SourceLocation::File(path),
+                )
             };
             println!("{:#?}", Lexer::new(&session, file).collect::<Vec<_>>());
-            let diagnostics = session.diagnostics.borrow();
-            if diagnostics.max_level.is_some() {
-                println!("{diagnostics:#?}");
+            let mut diagnostics = session.diagnostics.borrow_mut();
+            diagnostics.sort();
+            let mut groups = vec![];
+            for d in &diagnostics.diagnostics {
+                groups.push(create_report(&source_map, d));
             }
+            let renderer = Renderer::styled().decor_style(DecorStyle::Unicode);
+            println!("{}", renderer.render(&groups));
         }
     }
 }

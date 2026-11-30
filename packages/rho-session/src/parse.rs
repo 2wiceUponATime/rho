@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, fmt};
 
 use rho_interner::Interner;
 use rho_span::{Span, source_map::SourceMap};
@@ -33,10 +33,58 @@ pub enum Level {
 
 #[derive(Debug)]
 pub enum DiagnosticKind {
+    UnexpectedCharacter,
     UnexpectedCharacters,
     UnterminatedCharLiteral,
     UnescapedQuote,
     Escape(EscapeError),
+}
+
+impl fmt::Display for DiagnosticKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match &self {
+            Self::UnexpectedCharacter => "unexpected character",
+            Self::UnexpectedCharacters => "unexpected characters",
+            Self::UnterminatedCharLiteral => "unterminated char literal",
+            Self::UnescapedQuote => "unescaped quote",
+            Self::Escape(err) => match err {
+                EscapeError::ZeroChars => "empty literal",
+                EscapeError::MoreThanOneChar => "too many characters in literal",
+                EscapeError::LoneSlash => "lone backslash",
+                EscapeError::InvalidEscape => "invalid escape",
+                EscapeError::BareCarriageReturn | EscapeError::BareCarriageReturnInRawString => {
+                    "bare carriage return"
+                }
+                EscapeError::EscapeOnlyChar => {
+                    "unescaped character that was expected to be escaped"
+                }
+                EscapeError::TooShortHexEscape => "hex escape is too short",
+                EscapeError::InvalidCharInHexEscape | EscapeError::InvalidCharInUnicodeEscape => {
+                    "non-hexadecimal character in escape"
+                }
+                EscapeError::OutOfRangeHexEscape => "hex escape out of ASCII range",
+                EscapeError::NoBraceInUnicodeEscape => r"missing `{` after `\u`",
+                EscapeError::EmptyUnicodeEscape => "empty Unicode escape",
+                EscapeError::UnclosedUnicodeEscape => "unclosed Unicode escape",
+                EscapeError::LeadingUnderscoreUnicodeEscape => {
+                    "leading underscore in Unicode escape"
+                }
+                EscapeError::OverlongUnicodeEscape | EscapeError::LoneSurrogateUnicodeEscape => {
+                    "invalid Unicode character"
+                }
+                EscapeError::OutOfRangeUnicodeEscape => "unicode escape out of range",
+                EscapeError::UnicodeEscapeInByte => "Unicode escape in byte literal",
+                EscapeError::NonAsciiCharInByte => "non-ASCII character in byte literal",
+                EscapeError::NulInCStr => "null character in C string",
+                EscapeError::UnskippedWhitespaceWarning => {
+                    "whitespace after skipped newline is not skipped"
+                }
+                EscapeError::MultipleSkippedLinesWarning => {
+                    "multiple lines skipped after skipped newline"
+                }
+            },
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -57,6 +105,12 @@ impl Diagnostic {
 
     pub const fn error(kind: DiagnosticKind, span: Span) -> Self {
         Self::new(Level::Error, kind, span)
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.level, self.kind)
     }
 }
 

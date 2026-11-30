@@ -1,26 +1,87 @@
-use crate::BytePos;
+use std::{borrow::Cow, path::PathBuf};
+
+use crate::{BytePos, RelativeBytePos};
+
+pub enum SourceLocation {
+    File(PathBuf),
+    Virtual(String),
+}
+
+impl SourceLocation {
+    pub fn display<'a>(&'a self) -> Cow<'a, str> {
+        match self {
+            Self::File(path) => Cow::Owned(format!("{}", path.display())),
+            Self::Virtual(name) => Cow::Borrowed(name),
+        }
+    }
+}
 
 pub struct SourceFile {
     pub src: String,
+    pub location: SourceLocation,
     /// The [`BytePos`] that corresponds to the first byte of the file.
     pub start: BytePos,
     /// The [`BytePos`] that corresponds to the byte after the last byte of the file.
     pub end: BytePos,
     /// The byte offsets of each newline within the file.
-    lines: Vec<u32>,
+    pub newlines: Vec<RelativeBytePos>,
 }
 
 impl SourceFile {
-    pub fn new(start: BytePos, end: BytePos, src: String) -> Self {
-        let lines = memchr::memchr_iter(b'\n', src.as_bytes())
-            .map(|idx| idx as u32)
+    #[inline]
+    pub fn new(start: BytePos, end: BytePos, src: String, location: SourceLocation) -> Self {
+        let newlines = memchr::memchr_iter(b'\n', src.as_bytes())
+            .map(|idx| RelativeBytePos(idx as u32))
             .collect();
         Self {
+            src,
+            location,
             start,
             end,
-            src,
-            lines,
+            newlines,
         }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn to_relative(&self, pos: BytePos) -> RelativeBytePos {
+        RelativeBytePos(pos - self.start)
+    }
+
+    #[must_use]
+    #[inline]
+    /// Returns the row index from a byte offset.
+    pub fn row(&self, pos: RelativeBytePos) -> usize {
+        self.newlines.partition_point(|&p| p < pos)
+    }
+
+    #[must_use]
+    #[inline]
+    /// Returns the offset of the first character of a row. Panics if `index` is out of range.
+    pub fn row_start(&self, index: usize) -> RelativeBytePos {
+        if index == 0 {
+            RelativeBytePos(0)
+        } else {
+            self.newlines[index - 1] + 1
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    /// Returns the offset after the last character of a row.
+    pub fn row_end(&self, index: usize) -> RelativeBytePos {
+        self.newlines
+            .get(index)
+            .copied()
+            .unwrap_or(RelativeBytePos(self.src.len() as u32))
+    }
+
+    pub fn src_at(&self, lo: RelativeBytePos, hi: RelativeBytePos) -> &str {
+        &self.src[lo.0 as usize..hi.0 as usize]
+    }
+
+    pub fn src_from(&self, lo: RelativeBytePos) -> &str {
+        &self.src[lo.0 as usize..]
     }
 }
 
@@ -49,10 +110,14 @@ impl SourceMap {
 
     /// Adds a [`SourceFile`] and returns a reference to it.
     #[inline]
-    pub fn add_file(&mut self, src: String) -> &SourceFile {
+    pub fn add_file(&mut self, src: String, location: SourceLocation) -> &SourceFile {
         let start = self.last_end() + 1;
-        self.files
-            .push(SourceFile::new(start, start + src.len() as u32, src));
+        self.files.push(SourceFile::new(
+            start,
+            start + src.len() as u32,
+            src,
+            location,
+        ));
         self.files.last().unwrap()
     }
 
@@ -72,6 +137,6 @@ impl SourceMap {
     #[inline]
     pub fn get_file(&self, pos: BytePos) -> &SourceFile {
         self.try_get_file(pos)
-            .unwrap_or_else(|| panic!("BytePos {pos:?} not in any source file"))
+            .unwrap_or_else(|| panic!("{pos:?} not in any source file"))
     }
 }

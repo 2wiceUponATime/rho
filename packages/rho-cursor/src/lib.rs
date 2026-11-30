@@ -140,19 +140,22 @@ impl<T: Stream> Cursor<T> {
         }
     }
 
+    /// Consumes items until `f(item)` returns false. Returns the number of items consumed.
     #[inline]
-    pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool)
+    pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool) -> usize
     where
         T: Clone,
     {
+        let mut count = 0;
         loop {
             let mut next = self.stream.clone();
             if let Some(item) = next.next_item()
                 && f(item)
             {
+                count += 1;
                 self.stream = next;
             } else {
-                break;
+                break count;
             }
         }
     }

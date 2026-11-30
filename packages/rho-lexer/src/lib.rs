@@ -4,9 +4,9 @@ use std::str::Chars;
 
 use rho_cursor::Cursor;
 use rho_interner::Symbol;
-use rho_session::parse::{Diagnostic, DiagnosticKind, ParseSess};
+use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
 use rho_span::{BytePos, Span, source_map::SourceFile};
-use rustc_literal_escaper::{EscapeError, unescape_char};
+use rustc_literal_escaper::{EscapeError, Mode, check_for_errors, unescape_char};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
 // Based on `rustc_ast::token::TokenKind`
@@ -157,7 +157,38 @@ fn is_id_continue(c: char) -> bool {
 
 /// Returns true if `c` is a valid token start.
 fn is_known_start(c: char) -> bool {
-    is_id_start(c) || c.is_ascii_digit() || matches!(c, '=' | '<')
+    is_id_start(c)
+        || c.is_ascii_digit()
+        || matches!(
+            c,
+            '=' | '<'
+                | '!'
+                | '>'
+                | '&'
+                | '|'
+                | '~'
+                | '+'
+                | '-'
+                | '*'
+                | '/'
+                | '%'
+                | '^'
+                | '@'
+                | '.'
+                | ','
+                | ';'
+                | ':'
+                | '#'
+                | '$'
+                | '?'
+                | '\''
+                | '('
+                | ')'
+                | '{'
+                | '}'
+                | '['
+                | ']'
+        )
 }
 
 pub struct Lexer<'a> {
@@ -220,6 +251,22 @@ impl<'a> Lexer<'a> {
         value
     }
 
+    fn check_for_errors(&self, src: &str, mode: Mode, content_start: BytePos) {
+        check_for_errors(src, mode, |range, err| {
+            let span = Span::new(
+                content_start + range.start as u32,
+                content_start + range.end as u32,
+            );
+            let level = if err.is_fatal() {
+                Level::Error
+            } else {
+                Level::Warning
+            };
+            self.session
+                .diagnostic(Diagnostic::new(level, DiagnosticKind::Escape(err), span));
+        });
+    }
+
     fn next_kind(&mut self) -> Option<TokenKind> {
         let Some(first) = self.cursor.bump() else {
             self.done = true;
@@ -227,10 +274,7 @@ impl<'a> Lexer<'a> {
         };
         if is_id_start(first) {
             let mut value = String::from(first);
-            loop {
-                let Some(c) = self.cursor.eat_if(|&c| is_id_continue(c)) else {
-                    break;
-                };
+            while let Some(c) = self.cursor.eat_if(|&c| is_id_continue(c)) {
                 value.push(c);
             }
             let mut interner = self.session.interner.borrow_mut();
@@ -332,7 +376,8 @@ impl<'a> Lexer<'a> {
             '?' => TokenKind::Question,
             '\'' => match self.first() {
                 '\\' => {
-                    let start = self.pos() - 1;
+                    let content_start = self.pos();
+                    let start = content_start - 1;
                     self.cursor.bump();
                     let mut contents = "\\".to_owned();
                     let mut escaped = true;
@@ -347,7 +392,6 @@ impl<'a> Lexer<'a> {
                                 unescape_char(&contents).unwrap_or(ERROR_CHAR),
                             ));
                         };
-                        println!("{c:?}");
                         if c == '\\' {
                             escaped = true;
                         }
@@ -357,16 +401,10 @@ impl<'a> Lexer<'a> {
                         contents.push(c);
                         escaped = false;
                     }
-                    TokenKind::CharLiteral(match unescape_char(&contents) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            self.session.diagnostic(Diagnostic::error(
-                                DiagnosticKind::Escape(e),
-                                self.span_from(start),
-                            ));
-                            ERROR_CHAR
-                        }
-                    })
+                    TokenKind::CharLiteral(unescape_char(&contents).unwrap_or_else(|_| {
+                        self.check_for_errors(&contents, Mode::Char, content_start);
+                        ERROR_CHAR
+                    }))
                 }
                 c if self.second() == '\'' => {
                     if c == '\'' {
@@ -398,9 +436,12 @@ impl<'a> Lexer<'a> {
             ']' => TokenKind::CloseBracket,
             _ => {
                 let start = self.pos() - first.len_utf8() as u32;
-                self.cursor.eat_while(|c| !is_known_start(c));
                 self.session.diagnostic(Diagnostic::error(
-                    DiagnosticKind::UnexpectedCharacters,
+                    if self.cursor.eat_while(|c| !is_known_start(c)) > 0 {
+                        DiagnosticKind::UnexpectedCharacters
+                    } else {
+                        DiagnosticKind::UnexpectedCharacter
+                    },
                     self.span_from(start),
                 ));
                 return None;
@@ -434,13 +475,19 @@ impl Iterator for Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use rho_span::source_map::SourceLocation;
+
     use super::*;
 
     fn lex_str(src: &str) -> (Vec<Token>, ParseSess) {
         let session = ParseSess::new();
         let tokens = {
             let mut source_map = session.source_map.borrow_mut();
-            Lexer::new(&session, source_map.add_file(src.to_owned())).collect()
+            Lexer::new(
+                &session,
+                source_map.add_file(src.to_owned(), SourceLocation::Virtual("<test>".to_owned())),
+            )
+            .collect()
         };
         (tokens, session)
     }

@@ -7,4 +7,5 @@ members = [
     "packages/rho-session",
     "packages/rho-span",
     "packages/rho-interner",
+    "packages/rho-errors",
 ]

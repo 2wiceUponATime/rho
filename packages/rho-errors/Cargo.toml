@@ -1,0 +1,9 @@
+[package]
+name = "rho-errors"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+annotate-snippets = "0.12.18"
+rho-session = { version = "0.1.0", path = "../rho-session" }
+rho-span = { version = "0.1.0", path = "../rho-span" }
