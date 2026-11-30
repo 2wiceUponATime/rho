@@ -126,6 +126,21 @@ impl<T: Stream> Cursor<T> {
     }
 
     #[inline]
+    pub fn eat_if(&mut self, f: impl FnOnce(&T::Item) -> bool) -> Option<T::Item>
+    where
+        T: Clone,
+    {
+        let mut next = self.stream.clone();
+        let item = next.next_item()?;
+        if f(&item) {
+            self.stream = next;
+            Some(item)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool)
     where
         T: Clone,

@@ -1,17 +1,22 @@
 use std::cell::RefCell;
 
+use rho_interner::Interner;
 use rho_span::{Span, source_map::SourceMap};
+use rustc_literal_escaper::EscapeError;
 
+#[derive(Default)]
 pub struct ParseSess {
+    pub interner: RefCell<Interner>,
     pub diagnostics: RefCell<Diagnostics>,
     pub source_map: RefCell<SourceMap>,
 }
 
 impl ParseSess {
-    pub const fn new(diagnostics: Diagnostics, source_map: SourceMap) -> Self {
+    pub fn new() -> Self {
         Self {
-            diagnostics: RefCell::new(diagnostics),
-            source_map: RefCell::new(source_map),
+            interner: RefCell::new(Interner::new()),
+            diagnostics: RefCell::new(Diagnostics::new()),
+            source_map: RefCell::new(SourceMap::new()),
         }
     }
 
@@ -29,6 +34,9 @@ pub enum Level {
 #[derive(Debug)]
 pub enum DiagnosticKind {
     UnexpectedCharacters,
+    UnterminatedCharLiteral,
+    UnescapedQuote,
+    Escape(EscapeError),
 }
 
 #[derive(Debug)]
@@ -72,5 +80,10 @@ impl Diagnostics {
             None => d.level,
         });
         self.diagnostics.push(d);
+    }
+
+    pub fn sort(&mut self) {
+        self.diagnostics
+            .sort_by_key(|d| (d.span.lo, d.span.hi, d.level));
     }
 }

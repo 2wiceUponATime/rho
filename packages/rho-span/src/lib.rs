@@ -18,47 +18,56 @@ impl<T> Spanned<T> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct BytePos(pub u32);
+macro_rules! byte_pos {
+    ($name:ident) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+        pub struct $name(pub u32);
 
-impl Add<u32> for BytePos {
-    type Output = Self;
+        impl Add<u32> for $name {
+            type Output = Self;
 
-    #[inline]
-    fn add(self, rhs: u32) -> Self {
-        Self(self.0 + rhs)
-    }
+            #[inline]
+            fn add(self, rhs: u32) -> Self {
+                Self(self.0 + rhs)
+            }
+        }
+
+        impl Sub<u32> for $name {
+            type Output = Self;
+
+            #[inline]
+            fn sub(self, rhs: u32) -> Self {
+                Self(self.0 - rhs)
+            }
+        }
+
+        impl Sub for $name {
+            type Output = u32;
+
+            #[inline]
+            fn sub(self, rhs: Self) -> Self::Output {
+                self.0 - rhs.0
+            }
+        }
+
+        impl AddAssign<u32> for $name {
+            #[inline]
+            fn add_assign(&mut self, rhs: u32) {
+                self.0 += rhs;
+            }
+        }
+
+        impl SubAssign<u32> for $name {
+            #[inline]
+            fn sub_assign(&mut self, rhs: u32) {
+                self.0 -= rhs;
+            }
+        }
+    };
 }
 
-impl Sub<u32> for BytePos {
-    type Output = Self;
-
-    #[inline]
-    fn sub(self, rhs: u32) -> Self {
-        Self(self.0 - rhs)
-    }
-}
-
-impl Sub for BytePos {
-    type Output = u32;
-
-    #[inline]
-    fn sub(self, rhs: Self) -> Self::Output {
-        self.0 - rhs.0
-    }
-}
-
-impl AddAssign<u32> for BytePos {
-    fn add_assign(&mut self, rhs: u32) {
-        self.0 += rhs;
-    }
-}
-
-impl SubAssign<u32> for BytePos {
-    fn sub_assign(&mut self, rhs: u32) {
-        self.0 -= rhs;
-    }
-}
+byte_pos!(BytePos);
+byte_pos!(RelativeBytePos);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Span {

@@ -3,8 +3,10 @@
 use std::str::Chars;
 
 use rho_cursor::Cursor;
+use rho_interner::Symbol;
 use rho_session::parse::{Diagnostic, DiagnosticKind, ParseSess};
 use rho_span::{BytePos, Span, source_map::SourceFile};
+use rustc_literal_escaper::{EscapeError, unescape_char};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
 // Based on `rustc_ast::token::TokenKind`
@@ -122,13 +124,15 @@ pub enum TokenKind {
 
     /// String literal
     StringLiteral,
+    /// Character literal
+    CharLiteral(char),
     /// Number literal without a decimal point
     IntLiteral,
     /// Number literal with a decimal point
     FloatLiteral,
 
     /// Identifier token
-    Ident,
+    Ident(Symbol),
 
     /// End of file
     Eof,
@@ -140,7 +144,8 @@ pub struct Token {
     pub span: Span,
 }
 
-pub const EOF_CHAR: char = '\0';
+const EOF_CHAR: char = '\0';
+const ERROR_CHAR: char = '\u{FFFD}';
 
 fn is_id_start(c: char) -> bool {
     c == '_' || is_xid_start(c)
@@ -159,6 +164,7 @@ pub struct Lexer<'a> {
     session: &'a ParseSess,
     file: &'a SourceFile,
     cursor: Cursor<Chars<'a>>,
+    done: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -167,21 +173,35 @@ impl<'a> Lexer<'a> {
             session,
             file,
             cursor: Cursor::new(file.src.chars()),
+            done: false,
         }
     }
 
+    #[must_use]
     fn first(&self) -> char {
         self.cursor.get_ref().clone().next().unwrap_or(EOF_CHAR)
     }
 
+    #[must_use]
     fn second(&self) -> char {
         let mut c = self.cursor.get_ref().clone();
         c.next();
         c.next().unwrap_or(EOF_CHAR)
     }
 
-    fn position(&self) -> BytePos {
+    #[must_use]
+    fn pos(&self) -> BytePos {
         self.file.start + self.cursor.position() as u32
+    }
+
+    #[must_use]
+    fn span_from(&self, start: BytePos) -> Span {
+        Span::new(start, self.pos())
+    }
+
+    #[must_use]
+    fn span_to(&self, end: BytePos) -> Span {
+        Span::new(self.pos(), end)
     }
 
     fn number_literal(&mut self, _first: char) -> TokenKind {
@@ -195,45 +215,296 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    fn bump_with<T>(&mut self, value: T) -> T {
+        self.cursor.bump();
+        value
+    }
+
     fn next_kind(&mut self) -> Option<TokenKind> {
         let Some(first) = self.cursor.bump() else {
+            self.done = true;
             return Some(TokenKind::Eof);
         };
         if is_id_start(first) {
-            self.cursor.eat_while(is_id_continue);
-            return Some(TokenKind::Ident);
+            let mut value = String::from(first);
+            loop {
+                let Some(c) = self.cursor.eat_if(|&c| is_id_continue(c)) else {
+                    break;
+                };
+                value.push(c);
+            }
+            let mut interner = self.session.interner.borrow_mut();
+            return Some(TokenKind::Ident(interner.intern_nfc(&value)));
         }
         if first.is_ascii_digit() {
             return Some(self.number_literal(first));
         }
         Some(match first {
             // TODO: remaining tokens
-            '=' => TokenKind::Eq,
-            '<' => TokenKind::Lt,
+            '=' => match self.first() {
+                '=' => self.bump_with(TokenKind::EqEq),
+                '>' => self.bump_with(TokenKind::FatArrow),
+                _ => TokenKind::Eq,
+            },
+            '<' => match self.first() {
+                '=' => self.bump_with(TokenKind::Le),
+                '<' => {
+                    self.cursor.bump();
+                    match self.first() {
+                        '=' => self.bump_with(TokenKind::ShlEq),
+                        _ => TokenKind::Shl,
+                    }
+                }
+                '-' => self.bump_with(TokenKind::LArrow),
+                _ => TokenKind::Lt,
+            },
+            '!' => match self.first() {
+                '=' => self.bump_with(TokenKind::Ne),
+                _ => TokenKind::Bang,
+            },
+            '>' => match self.first() {
+                '=' => self.bump_with(TokenKind::Ge),
+                '>' => {
+                    self.cursor.bump();
+                    match self.first() {
+                        '=' => self.bump_with(TokenKind::ShrEq),
+                        _ => TokenKind::Shr,
+                    }
+                }
+                _ => TokenKind::Gt,
+            },
+            '&' => match self.first() {
+                '&' => self.bump_with(TokenKind::AndAnd),
+                '=' => self.bump_with(TokenKind::AndEq),
+                _ => TokenKind::And,
+            },
+            '|' => match self.first() {
+                '|' => self.bump_with(TokenKind::OrOr),
+                '=' => self.bump_with(TokenKind::OrEq),
+                _ => TokenKind::Or,
+            },
+            '~' => TokenKind::Tilde,
+            '+' => match self.first() {
+                '=' => self.bump_with(TokenKind::PlusEq),
+                _ => TokenKind::Plus,
+            },
+            '-' => match self.first() {
+                '=' => self.bump_with(TokenKind::MinusEq),
+                '>' => self.bump_with(TokenKind::RArrow),
+                _ => TokenKind::Minus,
+            },
+            '*' => match self.first() {
+                '=' => self.bump_with(TokenKind::StarEq),
+                _ => TokenKind::Star,
+            },
+            '/' => match self.first() {
+                '=' => self.bump_with(TokenKind::SlashEq),
+                _ => TokenKind::Slash,
+            },
+            '%' => match self.first() {
+                '=' => self.bump_with(TokenKind::PercentEq),
+                _ => TokenKind::Percent,
+            },
+            '^' => match self.first() {
+                '=' => self.bump_with(TokenKind::CaretEq),
+                _ => TokenKind::Caret,
+            },
+            '@' => TokenKind::At,
+            '.' => match self.first() {
+                '.' => {
+                    self.cursor.bump();
+                    match self.first() {
+                        '.' => self.bump_with(TokenKind::DotDotDot),
+                        '=' => self.bump_with(TokenKind::DotDotEq),
+                        _ => TokenKind::DotDot,
+                    }
+                }
+                _ => TokenKind::Dot,
+            },
+            ',' => TokenKind::Comma,
+            ';' => TokenKind::Semi,
+            ':' => match self.first() {
+                ':' => self.bump_with(TokenKind::PathSep),
+                _ => TokenKind::Colon,
+            },
+            '#' => TokenKind::Pound,
+            '$' => TokenKind::Dollar,
+            '?' => TokenKind::Question,
+            '\'' => match self.first() {
+                '\\' => {
+                    let start = self.pos() - 1;
+                    self.cursor.bump();
+                    let mut contents = "\\".to_owned();
+                    let mut escaped = true;
+                    loop {
+                        let c = self.cursor.bump_or(EOF_CHAR);
+                        if matches!(c, EOF_CHAR | '\n') {
+                            self.session.diagnostic(Diagnostic::error(
+                                DiagnosticKind::UnterminatedCharLiteral,
+                                self.span_from(start),
+                            ));
+                            return Some(TokenKind::CharLiteral(
+                                unescape_char(&contents).unwrap_or(ERROR_CHAR),
+                            ));
+                        };
+                        println!("{c:?}");
+                        if c == '\\' {
+                            escaped = true;
+                        }
+                        if c == '\'' && !escaped {
+                            break;
+                        }
+                        contents.push(c);
+                        escaped = false;
+                    }
+                    TokenKind::CharLiteral(match unescape_char(&contents) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            self.session.diagnostic(Diagnostic::error(
+                                DiagnosticKind::Escape(e),
+                                self.span_from(start),
+                            ));
+                            ERROR_CHAR
+                        }
+                    })
+                }
+                c if self.second() == '\'' => {
+                    if c == '\'' {
+                        self.session.diagnostic(Diagnostic::error(
+                            DiagnosticKind::UnescapedQuote,
+                            self.span_to(self.pos() + 1),
+                        ));
+                    }
+                    self.cursor.bump();
+                    self.cursor.bump();
+                    TokenKind::CharLiteral(c)
+                }
+                '\'' => {
+                    let start = self.pos() - 1;
+                    self.cursor.bump();
+                    self.session.diagnostic(Diagnostic::error(
+                        DiagnosticKind::Escape(EscapeError::ZeroChars),
+                        self.span_from(start),
+                    ));
+                    TokenKind::CharLiteral(ERROR_CHAR)
+                }
+                _ => TokenKind::SingleQuote,
+            },
+            '(' => TokenKind::OpenParen,
+            ')' => TokenKind::CloseParen,
+            '{' => TokenKind::OpenBrace,
+            '}' => TokenKind::CloseBrace,
+            '[' => TokenKind::OpenBracket,
+            ']' => TokenKind::CloseBracket,
             _ => {
-                let start = self.position() - first.len_utf8() as u32;
+                let start = self.pos() - first.len_utf8() as u32;
                 self.cursor.eat_while(|c| !is_known_start(c));
                 self.session.diagnostic(Diagnostic::error(
                     DiagnosticKind::UnexpectedCharacters,
-                    Span::new(start, self.position()),
+                    self.span_from(start),
                 ));
                 return None;
             }
         })
     }
 
-    pub fn next(&mut self) -> Token {
+    pub fn next_token(&mut self) -> Token {
         loop {
             // TODO: comments
             self.cursor.eat_while(char::is_whitespace);
 
-            let start = self.position();
+            let start = self.pos();
             if let Some(kind) = self.next_kind() {
                 return Token {
                     kind,
-                    span: Span::new(start, self.position()),
+                    span: self.span_from(start),
                 };
             }
+        }
+    }
+}
+
+impl Iterator for Lexer<'_> {
+    type Item = Token;
+
+    fn next(&mut self) -> Option<Token> {
+        (!self.done).then_some(self.next_token())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lex_str(src: &str) -> (Vec<Token>, ParseSess) {
+        let session = ParseSess::new();
+        let tokens = {
+            let mut source_map = session.source_map.borrow_mut();
+            Lexer::new(&session, source_map.add_file(src.to_owned())).collect()
+        };
+        (tokens, session)
+    }
+
+    fn assert_clean(session: ParseSess) {
+        let diagnostics = session.diagnostics.borrow();
+        if diagnostics.max_level.is_some() {
+            panic!("unexpected errors in {diagnostics:?}");
+        }
+    }
+
+    #[test]
+    fn expression_operator_symbols() {
+        use TokenKind::*;
+
+        let (tokens, session) = lex_str(
+            "= < <= == != >= > && || ! ~ + - * / % ^ & | << >> += -= *= /= %= ^= &= |= <<= >>=",
+        );
+        assert_clean(session);
+        let expected = [
+            Eq, Lt, Le, EqEq, Ne, Ge, Gt, AndAnd, OrOr, Bang, Tilde, Plus, Minus, Star, Slash,
+            Percent, Caret, And, Or, Shl, Shr, PlusEq, MinusEq, StarEq, SlashEq, PercentEq,
+            CaretEq, AndEq, OrEq, ShlEq, ShrEq, Eof,
+        ];
+        assert_eq!(tokens.len(), expected.len(), "token count");
+        for (kind, expected) in tokens.iter().map(|t| t.kind).zip(expected) {
+            assert_eq!(kind, expected);
+        }
+    }
+
+    #[test]
+    fn structural_symbols() {
+        use TokenKind::*;
+
+        let (tokens, session) = lex_str("@ . .. ... ..= , ; : :: -> <- => # $ ? ' ( ) { } [ ]");
+        assert_clean(session);
+        let expected = [
+            At,
+            Dot,
+            DotDot,
+            DotDotDot,
+            DotDotEq,
+            Comma,
+            Semi,
+            Colon,
+            PathSep,
+            RArrow,
+            LArrow,
+            FatArrow,
+            Pound,
+            Dollar,
+            Question,
+            SingleQuote,
+            OpenParen,
+            CloseParen,
+            OpenBrace,
+            CloseBrace,
+            OpenBracket,
+            CloseBracket,
+            Eof,
+        ];
+        assert_eq!(tokens.len(), expected.len(), "token count");
+        for (kind, expected) in tokens.iter().map(|t| t.kind).zip(expected) {
+            assert_eq!(kind, expected);
         }
     }
 }
