@@ -36,6 +36,7 @@ pub enum DiagnosticKind {
     UnexpectedCharacter,
     UnexpectedCharacters,
     UnterminatedCharLiteral,
+    UnterminatedBlockComment,
     UnescapedQuote,
     Escape(EscapeError),
 }
@@ -46,6 +47,7 @@ impl fmt::Display for DiagnosticKind {
             Self::UnexpectedCharacter => "unexpected character",
             Self::UnexpectedCharacters => "unexpected characters",
             Self::UnterminatedCharLiteral => "unterminated char literal",
+            Self::UnterminatedBlockComment => "unterminated block comment",
             Self::UnescapedQuote => "unescaped quote",
             Self::Escape(err) => match err {
                 EscapeError::ZeroChars => "empty literal",
@@ -105,12 +107,6 @@ impl Diagnostic {
 
     pub const fn error(kind: DiagnosticKind, span: Span) -> Self {
         Self::new(Level::Error, kind, span)
-    }
-}
-
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}: {}", self.level, self.kind)
     }
 }
 

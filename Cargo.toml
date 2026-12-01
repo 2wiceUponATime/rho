@@ -9,3 +9,7 @@ members = [
     "packages/rho-interner",
     "packages/rho-errors",
 ]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

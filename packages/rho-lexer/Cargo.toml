@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+memchr = "2.8.3"
 rho-cursor = { version = "0.1.0", path = "../rho-cursor" }
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-session = { version = "0.1.0", path = "../rho-session" }

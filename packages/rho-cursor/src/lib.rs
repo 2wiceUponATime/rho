@@ -63,6 +63,10 @@ impl<T> Cursor<T> {
     pub fn get_ref(&self) -> &T {
         &self.stream
     }
+
+    pub fn get_mut(&mut self) -> &mut T {
+        &mut self.stream
+    }
 }
 
 impl<T: Stream> Cursor<T> {

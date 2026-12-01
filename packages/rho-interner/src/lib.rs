@@ -1,10 +1,11 @@
 use indexmap::IndexSet;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
+pub mod kw;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Symbol(pub u32);
 
-#[derive(Default)]
 pub struct Interner {
     set: IndexSet<Box<str>>,
 }
@@ -12,7 +13,13 @@ pub struct Interner {
 impl Interner {
     #[inline]
     pub fn new() -> Self {
-        Self::default()
+        let mut result = Self {
+            set: IndexSet::new(),
+        };
+        for kw in kw::KEYWORDS {
+            result.intern(kw);
+        }
+        result
     }
 
     #[inline]
@@ -31,5 +38,37 @@ impl Interner {
         } else {
             self.intern(&s.nfc().collect::<String>())
         }
+    }
+
+    #[inline]
+    pub fn get(&self, s: Symbol) -> Option<&str> {
+        self.set.get_index(s.0 as usize).map(|v| &**v)
+    }
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keywords_are_preinterned() {
+        let mut interner = Interner::new();
+        for (&sym, &kw) in kw::SYMBOLS.iter().zip(kw::KEYWORDS) {
+            assert_eq!(interner.get(sym), Some(kw));
+            assert_eq!(interner.intern(kw), sym);
+        }
+    }
+
+    #[test]
+    fn new_symbols_start_after_last_keyword() {
+        let mut interner = Interner::new();
+        assert_eq!(interner.intern("foo"), Symbol(kw::COUNT));
+        assert_eq!(interner.intern("bar"), Symbol(kw::COUNT + 1));
     }
 }

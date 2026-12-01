@@ -2,6 +2,7 @@
 
 use std::str::Chars;
 
+use memchr::memchr;
 use rho_cursor::Cursor;
 use rho_interner::Symbol;
 use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
@@ -284,7 +285,7 @@ impl<'a> Lexer<'a> {
             return Some(self.number_literal(first));
         }
         Some(match first {
-            // TODO: remaining tokens
+            // TODO: string and byte literals, prefixes and suffixes, and raw identifiers
             '=' => match self.first() {
                 '=' => self.bump_with(TokenKind::EqEq),
                 '>' => self.bump_with(TokenKind::FatArrow),
@@ -342,6 +343,45 @@ impl<'a> Lexer<'a> {
                 _ => TokenKind::Star,
             },
             '/' => match self.first() {
+                '/' => {
+                    let rest = self.cursor.get_ref().as_str();
+                    let next = if let Some(idx) = memchr(b'\n', rest.as_bytes()) {
+                        &rest[idx..]
+                    } else {
+                        ""
+                    };
+                    *self.cursor.get_mut() = next.chars();
+                    return None;
+                }
+                '*' => {
+                    let start = self.pos() - 1;
+                    self.cursor.bump();
+                    let mut depth = 0;
+                    loop {
+                        let Some(c) = self.cursor.bump() else {
+                            self.session.diagnostic(Diagnostic::error(
+                                DiagnosticKind::UnterminatedBlockComment,
+                                self.span_from(start),
+                            ));
+                            break;
+                        };
+                        match c {
+                            '/' if self.first() == '*' => {
+                                self.cursor.bump();
+                                depth += 1;
+                            }
+                            '*' if self.first() == '/' => {
+                                self.cursor.bump();
+                                if depth == 0 {
+                                    break;
+                                }
+                                depth -= 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    return None;
+                }
                 '=' => self.bump_with(TokenKind::SlashEq),
                 _ => TokenKind::Slash,
             },
@@ -451,7 +491,6 @@ impl<'a> Lexer<'a> {
 
     pub fn next_token(&mut self) -> Token {
         loop {
-            // TODO: comments
             self.cursor.eat_while(char::is_whitespace);
 
             let start = self.pos();
