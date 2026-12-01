@@ -6,8 +6,8 @@ use memchr::memchr;
 use rho_cursor::Cursor;
 use rho_interner::Symbol;
 use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
-use rho_span::{BytePos, Span, source_map::SourceFile};
-use rustc_literal_escaper::{EscapeError, Mode, check_for_errors, unescape_char};
+use rho_span::{BytePos, RelativeBytePos, Span, source_map::SourceFile};
+use rustc_literal_escaper::{EscapeError, Mode, check_for_errors, unescape_char, unescape_str};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
 // Based on `rustc_ast::token::TokenKind`
@@ -124,7 +124,7 @@ pub enum TokenKind {
     CloseBracket,
 
     /// String literal
-    StringLiteral,
+    StringLiteral(Symbol),
     /// Character literal
     CharLiteral(char),
     /// Number literal without a decimal point
@@ -134,6 +134,8 @@ pub enum TokenKind {
 
     /// Identifier token
     Ident(Symbol),
+    /// Identifier token prefixed with `r#`
+    RawIdent(Symbol),
 
     /// End of file
     Eof,
@@ -189,6 +191,7 @@ fn is_known_start(c: char) -> bool {
                 | '}'
                 | '['
                 | ']'
+                | '"'
         )
 }
 
@@ -223,7 +226,12 @@ impl<'a> Lexer<'a> {
 
     #[must_use]
     fn pos(&self) -> BytePos {
-        self.file.start + self.cursor.position() as u32
+        self.file.from_relative(self.relative_pos())
+    }
+
+    #[must_use]
+    fn relative_pos(&self) -> RelativeBytePos {
+        RelativeBytePos(self.cursor.position() as u32)
     }
 
     #[must_use]
@@ -252,7 +260,8 @@ impl<'a> Lexer<'a> {
         value
     }
 
-    fn check_for_errors(&self, src: &str, mode: Mode, content_start: BytePos) {
+    fn check_for_errors(&self, src: &str, mode: Mode, content_start: RelativeBytePos) {
+        let content_start = self.file.from_relative(content_start);
         check_for_errors(src, mode, |range, err| {
             let span = Span::new(
                 content_start + range.start as u32,
@@ -268,23 +277,132 @@ impl<'a> Lexer<'a> {
         });
     }
 
+    fn unescape_str(
+        &self,
+        src: &str,
+        content_start: RelativeBytePos,
+        needs_baking: bool,
+    ) -> Symbol {
+        let mut interner = self.session.interner.borrow_mut();
+        let content_start = self.file.from_relative(content_start);
+        if needs_baking {
+            let mut out = String::with_capacity(src.len());
+            unescape_str(src, |range, res| match res {
+                Ok(c) => out.push(c),
+                Err(err) => {
+                    let span = Span::new(
+                        content_start + range.start as u32,
+                        content_start + range.end as u32,
+                    );
+                    let level = if err.is_fatal() {
+                        Level::Error
+                    } else {
+                        Level::Warning
+                    };
+                    self.session.diagnostic(Diagnostic::new(
+                        level,
+                        DiagnosticKind::Escape(err),
+                        span,
+                    ));
+                }
+            });
+            println!("{out:?}");
+            interner.intern(&out)
+        } else {
+            interner.intern(src)
+        }
+    }
+
+    fn raw_string(&mut self, start: RelativeBytePos, n_hashes: u32) -> TokenKind {
+        let start = self.file.from_relative(start);
+        let content_start = self.relative_pos();
+        'outer: loop {
+            let Some(c) = self.cursor.bump() else {
+                self.session.diagnostic(Diagnostic::error(
+                    DiagnosticKind::UnterminatedStringLiteral,
+                    self.span_from(start),
+                ));
+                return TokenKind::StringLiteral(
+                    self.session
+                        .interner
+                        .borrow_mut()
+                        .intern(self.file.src_at(content_start, self.relative_pos())),
+                );
+            };
+            if c == '"' {
+                let end = self.relative_pos() - 1;
+                for _ in 0..n_hashes {
+                    if self.cursor.bump() != Some('#') {
+                        continue 'outer;
+                    }
+                }
+                return TokenKind::StringLiteral(
+                    self.session
+                        .interner
+                        .borrow_mut()
+                        .intern(self.file.src_at(content_start, end)),
+                );
+            }
+        }
+    }
+
+    fn ident(&mut self, start: RelativeBytePos) -> Symbol {
+        self.cursor.eat_while(is_id_continue);
+        self.session
+            .interner
+            .borrow_mut()
+            .intern_nfc(self.file.src_at(start, self.relative_pos()))
+    }
+
     fn next_kind(&mut self) -> Option<TokenKind> {
+        let start = self.relative_pos();
         let Some(first) = self.cursor.bump() else {
             self.done = true;
             return Some(TokenKind::Eof);
         };
-        if is_id_start(first) {
-            let mut value = String::from(first);
-            while let Some(c) = self.cursor.eat_if(|&c| is_id_continue(c)) {
-                value.push(c);
-            }
-            let mut interner = self.session.interner.borrow_mut();
-            return Some(TokenKind::Ident(interner.intern_nfc(&value)));
-        }
-        if first.is_ascii_digit() {
-            return Some(self.number_literal(first));
-        }
         Some(match first {
+            c if is_id_start(c) => {
+                if c == 'r' {
+                    match self.first() {
+                        '#' => {
+                            let n_hashes = self.cursor.eat_while(|c| c == '#') as u32;
+                            match self.first() {
+                                '"' => {
+                                    self.cursor.bump();
+                                    return Some(self.raw_string(start, n_hashes));
+                                }
+                                c => {
+                                    let sym = if is_id_start(c) {
+                                        if n_hashes > 1 {
+                                            self.session.diagnostic(Diagnostic::error(
+                                                DiagnosticKind::TooManyHashesInRawIdent,
+                                                self.span_from(self.file.from_relative(start)),
+                                            ));
+                                        }
+                                        self.ident(self.relative_pos())
+                                    } else {
+                                        self.session.diagnostic(Diagnostic::error(
+                                            DiagnosticKind::UnexpectedAfterRawPrefix,
+                                            self.span_from(self.file.from_relative(start) - 1),
+                                        ));
+                                        self.session.interner.borrow_mut().intern("")
+                                    };
+                                    return Some(TokenKind::RawIdent(sym));
+                                }
+                            }
+                        }
+                        '"' => {
+                            self.cursor.bump();
+                            return Some(self.raw_string(start, 0));
+                        }
+                        _ => {}
+                    }
+                }
+                return Some(TokenKind::Ident(self.ident(start)));
+            }
+            c if c.is_ascii_digit() => {
+                return Some(self.number_literal(c));
+            }
             // TODO: string and byte literals, prefixes and suffixes, and raw identifiers
             '=' => match self.first() {
                 '=' => self.bump_with(TokenKind::EqEq),
@@ -416,21 +534,23 @@ impl<'a> Lexer<'a> {
             '?' => TokenKind::Question,
             '\'' => match self.first() {
                 '\\' => {
-                    let content_start = self.pos();
-                    let start = content_start - 1;
+                    let content_start = self.relative_pos();
+                    let start = self.file.from_relative(content_start) - 1;
                     self.cursor.bump();
                     let mut contents = "\\".to_owned();
                     let mut escaped = true;
                     loop {
-                        let c = self.cursor.bump_or(EOF_CHAR);
-                        if matches!(c, EOF_CHAR | '\n') {
-                            self.session.diagnostic(Diagnostic::error(
-                                DiagnosticKind::UnterminatedCharLiteral,
-                                self.span_from(start),
-                            ));
-                            return Some(TokenKind::CharLiteral(
-                                unescape_char(&contents).unwrap_or(ERROR_CHAR),
-                            ));
+                        let c = match self.cursor.bump() {
+                            Some('\n') | None => {
+                                self.session.diagnostic(Diagnostic::error(
+                                    DiagnosticKind::UnterminatedCharLiteral,
+                                    self.span_from(start),
+                                ));
+                                return Some(TokenKind::CharLiteral(
+                                    unescape_char(&contents).unwrap_or(ERROR_CHAR),
+                                ));
+                            }
+                            Some(c) => c,
                         };
                         if c == '\\' {
                             escaped = true;
@@ -474,6 +594,39 @@ impl<'a> Lexer<'a> {
             '}' => TokenKind::CloseBrace,
             '[' => TokenKind::OpenBracket,
             ']' => TokenKind::CloseBracket,
+            '"' => {
+                let content_start = self.relative_pos();
+                let start = self.pos() - 1;
+                let mut escaped = false;
+                let mut needs_baking = false;
+                loop {
+                    let Some(c) = self.cursor.bump() else {
+                        self.session.diagnostic(Diagnostic::error(
+                            DiagnosticKind::UnterminatedStringLiteral,
+                            self.span_from(start),
+                        ));
+                        let src = self.file.src_at(content_start, self.relative_pos());
+                        return Some(TokenKind::StringLiteral(self.unescape_str(
+                            src,
+                            content_start,
+                            needs_baking,
+                        )));
+                    };
+                    if c == '\\' {
+                        escaped = true;
+                        needs_baking = true;
+                    }
+                    if c == '\r' {
+                        needs_baking = true;
+                    }
+                    if c == '"' && !escaped {
+                        break;
+                    }
+                    escaped = false;
+                }
+                let src = self.file.src_at(content_start, self.relative_pos() - 1);
+                TokenKind::StringLiteral(self.unescape_str(&src, content_start, needs_baking))
+            }
             _ => {
                 let start = self.pos() - first.len_utf8() as u32;
                 self.session.diagnostic(Diagnostic::error(

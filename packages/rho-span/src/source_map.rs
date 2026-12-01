@@ -50,6 +50,12 @@ impl SourceFile {
 
     #[must_use]
     #[inline]
+    pub fn from_relative(&self, pos: RelativeBytePos) -> BytePos {
+        self.start + pos.0
+    }
+
+    #[must_use]
+    #[inline]
     /// Returns the row index from a byte offset.
     pub fn row(&self, pos: RelativeBytePos) -> usize {
         self.newlines.partition_point(|&p| p < pos)

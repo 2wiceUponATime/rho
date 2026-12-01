@@ -37,6 +37,9 @@ pub enum DiagnosticKind {
     UnexpectedCharacters,
     UnterminatedCharLiteral,
     UnterminatedBlockComment,
+    UnterminatedStringLiteral,
+    UnexpectedAfterRawPrefix,
+    TooManyHashesInRawIdent,
     UnescapedQuote,
     Escape(EscapeError),
 }
@@ -48,6 +51,11 @@ impl fmt::Display for DiagnosticKind {
             Self::UnexpectedCharacters => "unexpected characters",
             Self::UnterminatedCharLiteral => "unterminated char literal",
             Self::UnterminatedBlockComment => "unterminated block comment",
+            Self::UnterminatedStringLiteral => "unterminated string literal",
+            Self::UnexpectedAfterRawPrefix => {
+                "expected an identifier or string literal after raw prefix"
+            }
+            Self::TooManyHashesInRawIdent => "too many hashes in raw identifier",
             Self::UnescapedQuote => "unescaped quote",
             Self::Escape(err) => match err {
                 EscapeError::ZeroChars => "empty literal",
