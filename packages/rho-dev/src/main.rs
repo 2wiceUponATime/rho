@@ -50,7 +50,7 @@ fn main() {
                 groups.push(create_report(&source_map, d));
             }
             let renderer = Renderer::styled().decor_style(DecorStyle::Unicode);
-            println!("{}", renderer.render(&groups));
+            anstream::println!("{}", renderer.render(&groups));
         }
     }
 }

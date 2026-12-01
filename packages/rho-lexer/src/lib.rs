@@ -108,8 +108,6 @@ pub enum TokenKind {
     Dollar,
     /// `?`
     Question,
-    /// `'`
-    SingleQuote,
     /// `(`
     OpenParen,
     /// `)`
@@ -136,6 +134,8 @@ pub enum TokenKind {
     Ident(Symbol),
     /// Identifier token prefixed with `r#`
     RawIdent(Symbol),
+    /// Identifier token prefixed with `'`
+    Label(Symbol),
 
     /// End of file
     Eof,
@@ -306,7 +306,6 @@ impl<'a> Lexer<'a> {
                     ));
                 }
             });
-            println!("{out:?}");
             interner.intern(&out)
         } else {
             interner.intern(src)
@@ -533,39 +532,6 @@ impl<'a> Lexer<'a> {
             '$' => TokenKind::Dollar,
             '?' => TokenKind::Question,
             '\'' => match self.first() {
-                '\\' => {
-                    let content_start = self.relative_pos();
-                    let start = self.file.from_relative(content_start) - 1;
-                    self.cursor.bump();
-                    let mut contents = "\\".to_owned();
-                    let mut escaped = true;
-                    loop {
-                        let c = match self.cursor.bump() {
-                            Some('\n') | None => {
-                                self.session.diagnostic(Diagnostic::error(
-                                    DiagnosticKind::UnterminatedCharLiteral,
-                                    self.span_from(start),
-                                ));
-                                return Some(TokenKind::CharLiteral(
-                                    unescape_char(&contents).unwrap_or(ERROR_CHAR),
-                                ));
-                            }
-                            Some(c) => c,
-                        };
-                        if c == '\\' {
-                            escaped = true;
-                        }
-                        if c == '\'' && !escaped {
-                            break;
-                        }
-                        contents.push(c);
-                        escaped = false;
-                    }
-                    TokenKind::CharLiteral(unescape_char(&contents).unwrap_or_else(|_| {
-                        self.check_for_errors(&contents, Mode::Char, content_start);
-                        ERROR_CHAR
-                    }))
-                }
                 c if self.second() == '\'' => {
                     if c == '\'' {
                         self.session.diagnostic(Diagnostic::error(
@@ -577,6 +543,21 @@ impl<'a> Lexer<'a> {
                     self.cursor.bump();
                     TokenKind::CharLiteral(c)
                 }
+
+                c if is_id_start(c) => {
+                    let content_start = self.pos();
+                    let sym = self.ident(self.relative_pos());
+                    let content_end = self.pos();
+                    if self.cursor.eat('\'') {
+                        self.session.diagnostic(Diagnostic::error(
+                            DiagnosticKind::Escape(EscapeError::MoreThanOneChar),
+                            Span::new(content_start, content_end),
+                        ));
+                        TokenKind::CharLiteral(ERROR_CHAR)
+                    } else {
+                        TokenKind::Label(sym)
+                    }
+                }
                 '\'' => {
                     let start = self.pos() - 1;
                     self.cursor.bump();
@@ -586,7 +567,41 @@ impl<'a> Lexer<'a> {
                     ));
                     TokenKind::CharLiteral(ERROR_CHAR)
                 }
-                _ => TokenKind::SingleQuote,
+                _ => {
+                    let content_start = self.relative_pos();
+                    let start = self.file.from_relative(content_start) - 1;
+                    self.cursor.bump();
+                    let mut escaped = true;
+                    loop {
+                        let c = match self.cursor.bump() {
+                            Some('\n') | None => {
+                                self.session.diagnostic(Diagnostic::error(
+                                    DiagnosticKind::UnterminatedCharLiteral,
+                                    self.span_from(start),
+                                ));
+                                return Some(TokenKind::CharLiteral(
+                                    unescape_char(
+                                        self.file.src_at(content_start, self.relative_pos()),
+                                    )
+                                    .unwrap_or(ERROR_CHAR),
+                                ));
+                            }
+                            Some(c) => c,
+                        };
+                        if c == '\\' {
+                            escaped = true;
+                        }
+                        if c == '\'' && !escaped {
+                            break;
+                        }
+                        escaped = false;
+                    }
+                    let contents = self.file.src_at(content_start, self.relative_pos() - 1);
+                    TokenKind::CharLiteral(unescape_char(&contents).unwrap_or_else(|_| {
+                        self.check_for_errors(&contents, Mode::Char, content_start);
+                        ERROR_CHAR
+                    }))
+                }
             },
             '(' => TokenKind::OpenParen,
             ')' => TokenKind::CloseParen,
@@ -714,7 +729,7 @@ mod tests {
     fn structural_symbols() {
         use TokenKind::*;
 
-        let (tokens, session) = lex_str("@ . .. ... ..= , ; : :: -> <- => # $ ? ' ( ) { } [ ]");
+        let (tokens, session) = lex_str("@ . .. ... ..= , ; : :: -> <- => # $ ? ( ) { } [ ]");
         assert_clean(session);
         let expected = [
             At,
@@ -732,7 +747,6 @@ mod tests {
             Pound,
             Dollar,
             Question,
-            SingleQuote,
             OpenParen,
             CloseParen,
             OpenBrace,
