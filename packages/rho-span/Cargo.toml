@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 memchr = "2.8.3"
 rho-debug = { version = "0.1.0", path = "../rho-debug" }
+unicode-segmentation = "1.13.3"

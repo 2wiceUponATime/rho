@@ -10,6 +10,18 @@ pub trait DebugWith<Ctx: ?Sized> {
     }
 }
 
+impl<Ctx: ?Sized, T: DebugWith<Ctx> + ?Sized> DebugWith<Ctx> for &T {
+    fn fmt(&self, ctx: &Ctx, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(ctx, f)
+    }
+}
+
+impl<Ctx: ?Sized, T: DebugWith<Ctx> + ?Sized> DebugWith<Ctx> for &mut T {
+    fn fmt(&self, ctx: &Ctx, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(ctx, f)
+    }
+}
+
 pub struct WithCtx<'a, T: ?Sized, Ctx: ?Sized> {
     value: &'a T,
     ctx: &'a Ctx,
@@ -21,11 +33,21 @@ impl<T: DebugWith<Ctx> + ?Sized, Ctx: ?Sized> fmt::Debug for WithCtx<'_, T, Ctx>
     }
 }
 
+pub trait Has<U: ?Sized> {
+    fn get(&self) -> &U;
+}
+
+impl<T: ?Sized> Has<T> for T {
+    fn get(&self) -> &T {
+        self
+    }
+}
+
 #[macro_export]
 macro_rules! ignore_ctx {
     ($($ty:ty),+ $(,)?) => {
-        $(impl<Ctx: ?Sized> $crate::DebugWith<Ctx> for $ty {
-            fn fmt(&self, _: &Ctx, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        $(impl<__Ctx: ?Sized> $crate::DebugWith<__Ctx> for $ty {
+            fn fmt(&self, _: &__Ctx, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 ::std::fmt::Debug::fmt(self, f)
             }
         })+

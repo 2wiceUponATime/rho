@@ -5,7 +5,10 @@ use std::{
     ops::{Add, AddAssign, Sub, SubAssign},
 };
 
-use rho_debug::ignore_ctx;
+use rho_debug::{DebugWith, Has};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::source_map::SourceMap;
 
 pub mod source_map;
 
@@ -71,13 +74,29 @@ macro_rules! byte_pos {
 byte_pos!(BytePos);
 byte_pos!(RelativeBytePos);
 
+impl<T: Has<SourceMap> + ?Sized> DebugWith<T> for BytePos {
+    fn fmt(&self, ctx: &T, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(file) = ctx.get().try_get_file(*self) else {
+            return f.debug_tuple("BytePos").field(&self.0).finish();
+        };
+        let relative = file.to_relative(*self);
+        let row = file.row(relative);
+        let row_start = file.row_start(row);
+        let offset = relative - row_start;
+        let line = file.src_at(row_start, file.row_end(row));
+        let col = line
+            .grapheme_indices(true)
+            .position(|(i, _)| i as u32 >= offset)
+            .unwrap_or(line.len());
+        write!(f, "{}:{}:{}", file.location.display(), row + 1, col + 1)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub lo: BytePos,
     pub hi: BytePos,
 }
-
-ignore_ctx!(Span);
 
 impl Span {
     #[inline]
@@ -94,5 +113,14 @@ impl Span {
 impl fmt::Debug for Span {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}..{:?}", self.lo, self.hi)
+    }
+}
+
+impl<Ctx: ?Sized> DebugWith<Ctx> for Span
+where
+    BytePos: DebugWith<Ctx>,
+{
+    fn fmt(&self, ctx: &Ctx, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}..{:?}", self.lo.debug(ctx), self.hi.debug(ctx))
     }
 }

@@ -2,7 +2,7 @@ use std::fmt;
 
 use indexmap::IndexSet;
 use nonmax::NonMaxU32;
-use rho_debug::DebugWith;
+use rho_debug::{DebugWith, Has};
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 pub mod kw;
@@ -22,10 +22,10 @@ impl Symbol {
     }
 }
 
-impl DebugWith<Interner> for Symbol {
-    fn fmt(&self, ctx: &Interner, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<T: Has<Interner> + ?Sized> DebugWith<T> for Symbol {
+    fn fmt(&self, ctx: &T, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut tuple = f.debug_tuple("Symbol");
-        match ctx.get(*self) {
+        match ctx.get().get(*self) {
             Some(value) => tuple.field(&value),
             None => tuple.field(&self.index()),
         };

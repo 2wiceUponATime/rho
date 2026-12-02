@@ -13,3 +13,6 @@ rho-session = { version = "0.1.0", path = "../rho-session" }
 rho-span = { version = "0.1.0", path = "../rho-span" }
 rustc-literal-escaper = "0.0.8"
 unicode-ident = "1.0.27"
+
+[package.metadata.cargo-machete]
+ignored = ["rho-debug"]

@@ -2,11 +2,12 @@ use std::{fs, path::PathBuf};
 
 use annotate_snippets::{Renderer, renderer::DecorStyle};
 use clap::{Args, Parser, Subcommand};
-use rho_debug::DebugWith;
+use rho_debug::{DebugWith, Has};
 use rho_errors::create_report;
+use rho_interner::Interner;
 use rho_lexer::Lexer;
 use rho_session::parse::ParseSess;
-use rho_span::source_map::SourceLocation;
+use rho_span::source_map::{SourceLocation, SourceMap};
 
 #[derive(Parser)]
 struct Cli {
@@ -28,6 +29,23 @@ struct Input {
     file: Option<PathBuf>,
 }
 
+struct DebugCtx<'a> {
+    source_map: &'a SourceMap,
+    interner: &'a Interner,
+}
+
+impl Has<SourceMap> for DebugCtx<'_> {
+    fn get(&self) -> &SourceMap {
+        self.source_map
+    }
+}
+
+impl Has<Interner> for DebugCtx<'_> {
+    fn get(&self) -> &Interner {
+        self.interner
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     match cli.command {
@@ -47,7 +65,10 @@ fn main() {
                 "{:#?}",
                 Lexer::new(&session, file)
                     .collect::<Vec<_>>()
-                    .debug(&session.interner.borrow())
+                    .debug(&DebugCtx {
+                        source_map: &source_map,
+                        interner: &session.interner.borrow()
+                    })
             );
             let mut diagnostics = session.diagnostics.borrow_mut();
             diagnostics.sort();
