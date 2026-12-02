@@ -24,8 +24,8 @@ impl KwSet {
     }
 
     pub const fn add(&mut self, sym: Symbol) {
-        if sym.0 < COUNT {
-            self.0 |= 1 << sym.0;
+        if sym.index() < COUNT {
+            self.0 |= 1 << sym.index();
         }
     }
 
@@ -55,7 +55,7 @@ macro_rules! keywords {
         keywords!(@kws 0; $($($name)+)*);
         $(pub const $group: KwSet = KwSet::from_symbols(&[$($name,)+]);)*
         pub const KEYWORDS: &[&'static str] = &[$($(keywords!(@kw $kw),)+)*];
-        pub const SYMBOLS: &[$crate::Symbol] = &[$($($name,)+)*];
+        pub const SYMBOLS: &[Symbol] = &[$($($name,)+)*];
         pub const COUNT: u32 = KEYWORDS.len() as u32;
     };
     (@kw $kw:ident) => {
@@ -67,7 +67,7 @@ macro_rules! keywords {
     (@kws $i:expr;) => {};
     (@kws $i:expr; $name:ident $($rest:ident)*) => {
         #[allow(non_upper_case_globals)]
-        pub const $name: $crate::Symbol = $crate::Symbol($i);
+        pub const $name: Symbol = Symbol::new($i);
         keywords!(@kws $i + 1; $($rest)*);
     };
 }

@@ -1,0 +1,7 @@
+[package]
+name = "rho-debug"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rho-macros = { version = "0.1.0", path = "../rho-macros" }

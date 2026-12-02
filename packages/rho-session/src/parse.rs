@@ -41,6 +41,7 @@ pub enum DiagnosticKind {
     UnexpectedAfterRawPrefix,
     TooManyHashesInRawIdent,
     UnescapedQuote,
+    NonBinaryDigit,
     Escape(EscapeError),
 }
 
@@ -57,6 +58,7 @@ impl fmt::Display for DiagnosticKind {
             }
             Self::TooManyHashesInRawIdent => "too many hashes in raw identifier",
             Self::UnescapedQuote => "unescaped quote",
+            Self::NonBinaryDigit => "expected 1 or 0 in binary literal",
             Self::Escape(err) => match err {
                 EscapeError::ZeroChars => "empty literal",
                 EscapeError::MoreThanOneChar => "too many characters in literal",

@@ -1,10 +1,37 @@
+use std::fmt;
+
 use indexmap::IndexSet;
+use nonmax::NonMaxU32;
+use rho_debug::DebugWith;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 pub mod kw;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Symbol(pub u32);
+pub struct Symbol(NonMaxU32);
+
+impl Symbol {
+    #[inline]
+    pub const fn new(index: u32) -> Self {
+        Self(NonMaxU32::new(index).expect("symbol index overflow"))
+    }
+
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl DebugWith<Interner> for Symbol {
+    fn fmt(&self, ctx: &Interner, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut tuple = f.debug_tuple("Symbol");
+        match ctx.get(*self) {
+            Some(value) => tuple.field(&value),
+            None => tuple.field(&self.index()),
+        };
+        tuple.finish()
+    }
+}
 
 pub struct Interner {
     set: IndexSet<Box<str>>,
@@ -25,10 +52,10 @@ impl Interner {
     #[inline]
     pub fn intern(&mut self, s: &str) -> Symbol {
         if let Some(i) = self.set.get_index_of(s) {
-            return Symbol(i as u32);
+            return Symbol::new(i as u32);
         }
         let (i, _) = self.set.insert_full(s.into());
-        Symbol(i as u32)
+        Symbol::new(i as u32)
     }
 
     #[inline]
@@ -42,7 +69,7 @@ impl Interner {
 
     #[inline]
     pub fn get(&self, s: Symbol) -> Option<&str> {
-        self.set.get_index(s.0 as usize).map(|v| &**v)
+        self.set.get_index(s.index() as usize).map(|v| &**v)
     }
 }
 
@@ -68,7 +95,7 @@ mod tests {
     #[test]
     fn new_symbols_start_after_last_keyword() {
         let mut interner = Interner::new();
-        assert_eq!(interner.intern("foo"), Symbol(kw::COUNT));
-        assert_eq!(interner.intern("bar"), Symbol(kw::COUNT + 1));
+        assert_eq!(interner.intern("foo").index(), kw::COUNT);
+        assert_eq!(interner.intern("bar").index(), kw::COUNT + 1);
     }
 }

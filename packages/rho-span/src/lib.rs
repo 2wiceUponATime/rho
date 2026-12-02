@@ -5,6 +5,8 @@ use std::{
     ops::{Add, AddAssign, Sub, SubAssign},
 };
 
+use rho_debug::ignore_ctx;
+
 pub mod source_map;
 
 pub struct Spanned<T> {
@@ -74,6 +76,8 @@ pub struct Span {
     pub lo: BytePos,
     pub hi: BytePos,
 }
+
+ignore_ctx!(Span);
 
 impl Span {
     #[inline]

@@ -2,6 +2,7 @@ use std::{fs, path::PathBuf};
 
 use annotate_snippets::{Renderer, renderer::DecorStyle};
 use clap::{Args, Parser, Subcommand};
+use rho_debug::DebugWith;
 use rho_errors::create_report;
 use rho_lexer::Lexer;
 use rho_session::parse::ParseSess;
@@ -42,7 +43,12 @@ fn main() {
                     SourceLocation::File(path),
                 )
             };
-            println!("{:#?}", Lexer::new(&session, file).collect::<Vec<_>>());
+            println!(
+                "{:#?}",
+                Lexer::new(&session, file)
+                    .collect::<Vec<_>>()
+                    .debug(&session.interner.borrow())
+            );
             let mut diagnostics = session.diagnostics.borrow_mut();
             diagnostics.sort();
             let mut groups = vec![];

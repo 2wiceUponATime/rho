@@ -5,13 +5,14 @@ use std::str::Chars;
 use memchr::memchr;
 use rho_cursor::Cursor;
 use rho_interner::Symbol;
+use rho_macros::DebugWith;
 use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
 use rho_span::{BytePos, RelativeBytePos, Span, source_map::SourceFile};
 use rustc_literal_escaper::{EscapeError, Mode, check_for_errors, unescape_char, unescape_str};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
 // Based on `rustc_ast::token::TokenKind`
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum TokenKind {
     /* Expression-operator symbols */
     /// `=`
@@ -122,13 +123,22 @@ pub enum TokenKind {
     CloseBracket,
 
     /// String literal
-    StringLiteral(Symbol),
+    StringLiteral {
+        contents: Symbol,
+        suffix: Option<Symbol>,
+    },
     /// Character literal
-    CharLiteral(char),
+    CharLiteral { value: char, suffix: Option<Symbol> },
     /// Number literal without a decimal point
-    IntLiteral,
+    IntLiteral {
+        value: Symbol,
+        suffix: Option<Symbol>,
+    },
     /// Number literal with a decimal point
-    FloatLiteral,
+    FloatLiteral {
+        value: Symbol,
+        suffix: Option<Symbol>,
+    },
 
     /// Identifier token
     Ident(Symbol),
@@ -141,7 +151,7 @@ pub enum TokenKind {
     Eof,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, DebugWith)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
@@ -244,15 +254,61 @@ impl<'a> Lexer<'a> {
         Span::new(self.pos(), end)
     }
 
-    fn number_literal(&mut self, _first: char) -> TokenKind {
-        // TODO: non-decimal literals
-        self.cursor.eat_while(|c| c.is_ascii_digit());
-        if self.cursor.eat('.') {
-            self.cursor.eat_while(|c| c.is_ascii_digit());
-            TokenKind::FloatLiteral
-        } else {
-            TokenKind::IntLiteral
+    #[must_use]
+    fn src_from(&self, start: RelativeBytePos) -> &str {
+        self.file.src_at(start, self.relative_pos())
+    }
+
+    fn int_literal_from(&mut self, start: RelativeBytePos) -> TokenKind {
+        TokenKind::IntLiteral {
+            value: self.intern(self.src_from(start)),
+            suffix: self.suffix(),
         }
+    }
+
+    fn number_literal(&mut self, first: char, start: RelativeBytePos) -> TokenKind {
+        // TODO: exponents
+        if first == '0' {
+            match self.first() {
+                'x' => {
+                    self.cursor.bump();
+                    self.cursor.eat_while(|c| c.is_ascii_hexdigit() || c == '_');
+                    return self.int_literal_from(start);
+                }
+                'b' => {
+                    self.cursor.bump();
+                    self.cursor.eat_while(|c| matches!(c, '0' | '1' | '_'));
+                    let lit = self.int_literal_from(start);
+                    if self.first().is_ascii_digit() {
+                        self.session.diagnostic(Diagnostic::error(
+                            DiagnosticKind::NonBinaryDigit,
+                            self.span_to(self.pos() + 1),
+                        ));
+                        self.cursor.eat_while(|c| c.is_ascii_digit() || c == '_');
+                    }
+                    return lit;
+                }
+                _ => {}
+            }
+        }
+        self.cursor.eat_while(|c| c.is_ascii_digit() || c == '_');
+        if self.second().is_ascii_digit() && self.cursor.eat('.') {
+            self.cursor.eat_while(|c| c.is_ascii_digit());
+            TokenKind::FloatLiteral {
+                value: self.intern(self.src_from(start)),
+                suffix: self.suffix(),
+            }
+        } else {
+            self.int_literal_from(start)
+        }
+    }
+
+    fn intern(&self, s: &str) -> Symbol {
+        self.session.interner.borrow_mut().intern(s)
+    }
+
+    fn intern_nfc(&self, s: &str) -> Symbol {
+        self.session.interner.borrow_mut().intern_nfc(s)
     }
 
     fn bump_with<T>(&mut self, value: T) -> T {
@@ -283,7 +339,6 @@ impl<'a> Lexer<'a> {
         content_start: RelativeBytePos,
         needs_baking: bool,
     ) -> Symbol {
-        let mut interner = self.session.interner.borrow_mut();
         let content_start = self.file.from_relative(content_start);
         if needs_baking {
             let mut out = String::with_capacity(src.len());
@@ -306,9 +361,9 @@ impl<'a> Lexer<'a> {
                     ));
                 }
             });
-            interner.intern(&out)
+            self.intern(&out)
         } else {
-            interner.intern(src)
+            self.intern(src)
         }
     }
 
@@ -321,12 +376,10 @@ impl<'a> Lexer<'a> {
                     DiagnosticKind::UnterminatedStringLiteral,
                     self.span_from(start),
                 ));
-                return TokenKind::StringLiteral(
-                    self.session
-                        .interner
-                        .borrow_mut()
-                        .intern(self.file.src_at(content_start, self.relative_pos())),
-                );
+                return TokenKind::StringLiteral {
+                    contents: self.intern(self.src_from(content_start)),
+                    suffix: self.suffix(),
+                };
             };
             if c == '"' {
                 let end = self.relative_pos() - 1;
@@ -335,25 +388,31 @@ impl<'a> Lexer<'a> {
                         continue 'outer;
                     }
                 }
-                return TokenKind::StringLiteral(
-                    self.session
-                        .interner
-                        .borrow_mut()
-                        .intern(self.file.src_at(content_start, end)),
-                );
+                return TokenKind::StringLiteral {
+                    contents: self.intern(self.file.src_at(content_start, end)),
+                    suffix: self.suffix(),
+                };
             }
         }
     }
 
     fn ident(&mut self, start: RelativeBytePos) -> Symbol {
         self.cursor.eat_while(is_id_continue);
-        self.session
-            .interner
-            .borrow_mut()
-            .intern_nfc(self.file.src_at(start, self.relative_pos()))
+        self.intern_nfc(self.src_from(start))
+    }
+
+    fn suffix(&mut self) -> Option<Symbol> {
+        if is_id_start(self.first()) {
+            Some(self.ident(self.relative_pos()))
+        } else {
+            None
+        }
     }
 
     fn next_kind(&mut self) -> Option<TokenKind> {
+        // TODO:
+        // - Byte literals and byte string literals
+        // - Lex `x.0.1` as `x . 0 . 1` instead of `x . 0.1`
         let start = self.relative_pos();
         let Some(first) = self.cursor.bump() else {
             self.done = true;
@@ -384,7 +443,7 @@ impl<'a> Lexer<'a> {
                                             DiagnosticKind::UnexpectedAfterRawPrefix,
                                             self.span_from(self.file.from_relative(start) - 1),
                                         ));
-                                        self.session.interner.borrow_mut().intern("")
+                                        self.intern("")
                                     };
                                     return Some(TokenKind::RawIdent(sym));
                                 }
@@ -397,12 +456,11 @@ impl<'a> Lexer<'a> {
                         _ => {}
                     }
                 }
-                return Some(TokenKind::Ident(self.ident(start)));
+                TokenKind::Ident(self.ident(start))
             }
             c if c.is_ascii_digit() => {
-                return Some(self.number_literal(c));
+                return Some(self.number_literal(c, start));
             }
-            // TODO: string and byte literals, prefixes and suffixes, and raw identifiers
             '=' => match self.first() {
                 '=' => self.bump_with(TokenKind::EqEq),
                 '>' => self.bump_with(TokenKind::FatArrow),
@@ -541,7 +599,10 @@ impl<'a> Lexer<'a> {
                     }
                     self.cursor.bump();
                     self.cursor.bump();
-                    TokenKind::CharLiteral(c)
+                    TokenKind::CharLiteral {
+                        value: c,
+                        suffix: self.suffix(),
+                    }
                 }
 
                 c if is_id_start(c) => {
@@ -553,7 +614,10 @@ impl<'a> Lexer<'a> {
                             DiagnosticKind::Escape(EscapeError::MoreThanOneChar),
                             Span::new(content_start, content_end),
                         ));
-                        TokenKind::CharLiteral(ERROR_CHAR)
+                        TokenKind::CharLiteral {
+                            value: ERROR_CHAR,
+                            suffix: None,
+                        }
                     } else {
                         TokenKind::Label(sym)
                     }
@@ -565,7 +629,10 @@ impl<'a> Lexer<'a> {
                         DiagnosticKind::Escape(EscapeError::ZeroChars),
                         self.span_from(start),
                     ));
-                    TokenKind::CharLiteral(ERROR_CHAR)
+                    TokenKind::CharLiteral {
+                        value: ERROR_CHAR,
+                        suffix: None,
+                    }
                 }
                 _ => {
                     let content_start = self.relative_pos();
@@ -579,12 +646,11 @@ impl<'a> Lexer<'a> {
                                     DiagnosticKind::UnterminatedCharLiteral,
                                     self.span_from(start),
                                 ));
-                                return Some(TokenKind::CharLiteral(
-                                    unescape_char(
-                                        self.file.src_at(content_start, self.relative_pos()),
-                                    )
-                                    .unwrap_or(ERROR_CHAR),
-                                ));
+                                return Some(TokenKind::CharLiteral {
+                                    value: unescape_char(self.src_from(content_start))
+                                        .unwrap_or(ERROR_CHAR),
+                                    suffix: None,
+                                });
                             }
                             Some(c) => c,
                         };
@@ -597,10 +663,13 @@ impl<'a> Lexer<'a> {
                         escaped = false;
                     }
                     let contents = self.file.src_at(content_start, self.relative_pos() - 1);
-                    TokenKind::CharLiteral(unescape_char(&contents).unwrap_or_else(|_| {
-                        self.check_for_errors(&contents, Mode::Char, content_start);
-                        ERROR_CHAR
-                    }))
+                    TokenKind::CharLiteral {
+                        value: unescape_char(contents).unwrap_or_else(|_| {
+                            self.check_for_errors(contents, Mode::Char, content_start);
+                            ERROR_CHAR
+                        }),
+                        suffix: self.suffix(),
+                    }
                 }
             },
             '(' => TokenKind::OpenParen,
@@ -620,12 +689,11 @@ impl<'a> Lexer<'a> {
                             DiagnosticKind::UnterminatedStringLiteral,
                             self.span_from(start),
                         ));
-                        let src = self.file.src_at(content_start, self.relative_pos());
-                        return Some(TokenKind::StringLiteral(self.unescape_str(
-                            src,
-                            content_start,
-                            needs_baking,
-                        )));
+                        let src = self.src_from(content_start);
+                        return Some(TokenKind::StringLiteral {
+                            contents: self.unescape_str(src, content_start, needs_baking),
+                            suffix: None,
+                        });
                     };
                     if c == '\\' {
                         escaped = true;
@@ -640,7 +708,10 @@ impl<'a> Lexer<'a> {
                     escaped = false;
                 }
                 let src = self.file.src_at(content_start, self.relative_pos() - 1);
-                TokenKind::StringLiteral(self.unescape_str(&src, content_start, needs_baking))
+                TokenKind::StringLiteral {
+                    contents: self.unescape_str(src, content_start, needs_baking),
+                    suffix: self.suffix(),
+                }
             }
             _ => {
                 let start = self.pos() - first.len_utf8() as u32;

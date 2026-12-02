@@ -7,7 +7,7 @@ members = [
     "packages/rho-session",
     "packages/rho-span",
     "packages/rho-interner",
-    "packages/rho-errors",
+    "packages/rho-errors", "packages/rho-debug", "packages/rho-macros",
 ]
 
 [profile.release]
