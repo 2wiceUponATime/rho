@@ -2,12 +2,15 @@
 resolver = "3"
 members = [
     "packages/rho-cursor",
-    "packages/rho-lexer",
+    "packages/rho-debug",
     "packages/rho-dev",
+    "packages/rho-errors",
+    "packages/rho-interner",
+    "packages/rho-lexer",
+    "packages/rho-macros",
+    "packages/rho-parse",
     "packages/rho-session",
     "packages/rho-span",
-    "packages/rho-interner",
-    "packages/rho-errors", "packages/rho-debug", "packages/rho-macros",
 ]
 
 [profile.release]

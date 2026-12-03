@@ -224,15 +224,9 @@ dependencies = [
 name = "rho-dev"
 version = "0.1.0"
 dependencies = [
- "annotate-snippets",
  "anstream",
  "clap",
- "rho-debug",
- "rho-errors",
- "rho-interner",
  "rho-lexer",
- "rho-session",
- "rho-span",
 ]
 
 [[package]]
@@ -260,13 +254,8 @@ name = "rho-lexer"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "nonmax",
  "rho-cursor",
- "rho-debug",
- "rho-interner",
- "rho-macros",
- "rho-session",
- "rho-span",
- "rustc-literal-escaper",
  "unicode-ident",
 ]
 
@@ -278,6 +267,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "rho-parse"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "rho-cursor",
+ "rho-debug",
+ "rho-interner",
+ "rho-macros",
+ "rho-session",
+ "rho-span",
+ "rustc-literal-escaper",
+ "unicode-ident",
 ]
 
 [[package]]

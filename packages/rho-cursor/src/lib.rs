@@ -113,15 +113,16 @@ impl<T: Stream> Cursor<T> {
     {
         self.stream.next_item().unwrap_or_default()
     }
+}
 
+impl<T: Stream + Clone> Cursor<T> {
     #[inline]
-    pub fn eat(&mut self, item: T::Item) -> bool
+    pub fn eat<I>(&mut self, item: I) -> bool
     where
-        T: Clone,
-        T::Item: PartialEq,
+        T::Item: PartialEq<I>,
     {
         let mut next = self.stream.clone();
-        if next.next_item() == Some(item) {
+        if next.next_item().is_some_and(|it| it == item) {
             self.stream = next;
             true
         } else {
@@ -130,26 +131,19 @@ impl<T: Stream> Cursor<T> {
     }
 
     #[inline]
-    pub fn eat_if(&mut self, f: impl FnOnce(&T::Item) -> bool) -> Option<T::Item>
-    where
-        T: Clone,
-    {
+    pub fn eat_if(&mut self, f: impl FnOnce(T::Item) -> bool) -> bool {
         let mut next = self.stream.clone();
-        let item = next.next_item()?;
-        if f(&item) {
+        if next.next_item().is_some_and(f) {
             self.stream = next;
-            Some(item)
+            true
         } else {
-            None
+            false
         }
     }
 
     /// Consumes items until `f(item)` returns false. Returns the number of items consumed.
     #[inline]
-    pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool) -> usize
-    where
-        T: Clone,
-    {
+    pub fn eat_while(&mut self, f: impl Fn(T::Item) -> bool) -> usize {
         let mut count = 0;
         loop {
             let mut next = self.stream.clone();
@@ -162,5 +156,21 @@ impl<T: Stream> Cursor<T> {
                 break count;
             }
         }
+    }
+
+    /// Get the next item in the stream.
+    #[inline]
+    pub fn peek(&self) -> Option<T::Item> {
+        self.stream.clone().next_item()
+    }
+
+    /// Get the nth item in the remaining stream.
+    #[inline]
+    pub fn peek_nth(&self, n: usize) -> Option<T::Item> {
+        let mut iter = self.stream.clone();
+        for _ in 0..n {
+            iter.next_item();
+        }
+        iter.next_item()
     }
 }

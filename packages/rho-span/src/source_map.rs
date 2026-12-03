@@ -10,7 +10,7 @@ pub enum SourceLocation {
 impl SourceLocation {
     pub fn display<'a>(&'a self) -> Cow<'a, str> {
         match self {
-            Self::File(path) => Cow::Owned(format!("{}", path.display())),
+            Self::File(path) => Cow::Owned(path.display().to_string()),
             Self::Virtual(name) => Cow::Borrowed(name),
         }
     }
