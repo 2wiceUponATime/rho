@@ -108,6 +108,13 @@ impl NHashes {
     pub fn new(value: u8) -> Self {
         NonMaxU8::new(value).map_or(Self::Overflow, Self::Count)
     }
+
+    pub const fn count(self) -> Option<u8> {
+        match self {
+            Self::Count(c) => Some(c.get()),
+            Self::Overflow => None,
+        }
+    }
 }
 
 impl<T: TryInto<u8, Error = TryFromIntError>> From<T> for NHashes {

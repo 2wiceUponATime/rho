@@ -1,0 +1,8 @@
+[package]
+name = "rho-ast"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rho-interner = { version = "0.1.0", path = "../rho-interner" }
+rho-span = { version = "0.1.0", path = "../rho-span" }

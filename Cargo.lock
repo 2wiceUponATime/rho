@@ -210,6 +210,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rho-ast"
+version = "0.1.0"
+dependencies = [
+ "rho-interner",
+ "rho-span",
+]
+
+[[package]]
 name = "rho-cursor"
 version = "0.1.0"
 
@@ -274,9 +282,11 @@ name = "rho-parse"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "rho-ast",
  "rho-cursor",
  "rho-debug",
  "rho-interner",
+ "rho-lexer",
  "rho-macros",
  "rho-session",
  "rho-span",

@@ -5,9 +5,11 @@ edition = "2024"
 
 [dependencies]
 memchr = "2.8.3"
+rho-ast = { version = "0.1.0", path = "../rho-ast" }
 rho-cursor = { version = "0.1.0", path = "../rho-cursor" }
 rho-debug = { version = "0.1.0", path = "../rho-debug" }
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
+rho-lexer = { version = "0.1.0", path = "../rho-lexer" }
 rho-macros = { version = "0.1.0", path = "../rho-macros" }
 rho-session = { version = "0.1.0", path = "../rho-session" }
 rho-span = { version = "0.1.0", path = "../rho-span" }
