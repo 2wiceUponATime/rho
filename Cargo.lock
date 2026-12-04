@@ -213,12 +213,18 @@ dependencies = [
 name = "rho-ast"
 version = "0.1.0"
 dependencies = [
+ "rho-debug",
  "rho-interner",
+ "rho-macros",
  "rho-span",
 ]
 
 [[package]]
 name = "rho-cursor"
+version = "0.1.0"
+
+[[package]]
+name = "rho-data-structures"
 version = "0.1.0"
 
 [[package]]
@@ -234,7 +240,12 @@ version = "0.1.0"
 dependencies = [
  "anstream",
  "clap",
+ "rho-debug",
+ "rho-interner",
  "rho-lexer",
+ "rho-parse",
+ "rho-session",
+ "rho-span",
 ]
 
 [[package]]
@@ -282,8 +293,10 @@ name = "rho-parse"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "nonmax",
  "rho-ast",
  "rho-cursor",
+ "rho-data-structures",
  "rho-debug",
  "rho-interner",
  "rho-lexer",

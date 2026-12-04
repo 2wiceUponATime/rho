@@ -6,4 +6,9 @@ edition = "2024"
 [dependencies]
 anstream = "1.0.0"
 clap = { version = "4.6.10", features = ["derive"] }
+rho-debug = { version = "0.1.0", path = "../rho-debug" }
+rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-lexer = { version = "0.1.0", path = "../rho-lexer" }
+rho-parse = { version = "0.1.0", path = "../rho-parse" }
+rho-session = { version = "0.1.0", path = "../rho-session" }
+rho-span = { version = "0.1.0", path = "../rho-span" }

@@ -1,24 +1,43 @@
 // SPDX-FileCopyrightText: The Rust Project Developers (see https://thanks.rust-lang.org)
 
 use rho_ast::token::{AttrStyle, CommentKind, IdentKind, Lit, LitKind, Token, TokenKind};
+use rho_data_structures::bool_ext::BoolExt;
 use rho_interner::Symbol;
 use rho_lexer::{DocStyle, LiteralKind};
 use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
 use rho_span::{BytePos, Span};
 use rustc_literal_escaper::{Mode, check_for_errors};
 
-mod token_trees;
+use crate::delims::Search;
 
-struct Lexer<'a> {
+pub struct Lexer<'a> {
     psess: &'a ParseSess,
+    /// The start of `src`
     start_pos: BytePos,
+    /// The current position of the lexer
     pos: BytePos,
+    /// The source text being lexed
     src: &'a str,
-    token: Token,
+    /// The raw lexer
     lexer: rho_lexer::Lexer<'a>,
+    /// The indentation  of the current line in bytes
+    indentation: u32,
+    search: Search,
 }
 
 impl<'a> Lexer<'a> {
+    pub fn new(src: &'a str, psess: &'a ParseSess, start_pos: BytePos) -> Self {
+        Self {
+            psess,
+            start_pos,
+            pos: start_pos,
+            src,
+            lexer: rho_lexer::Lexer::new(src),
+            indentation: 0,
+            search: Search::new(),
+        }
+    }
+
     #[inline]
     fn intern(&self, s: &str) -> Symbol {
         self.psess.interner.borrow_mut().intern(s)
@@ -42,7 +61,7 @@ impl<'a> Lexer<'a> {
         &self.src[self.src_index(start)..self.src_index(end)]
     }
 
-    fn bump(&mut self) -> Option<(Token, bool)> {
+    pub fn bump(&mut self) -> Option<(Token, bool)> {
         let mut preceded_by_whitespace = false;
         loop {
             let token = self.lexer.next()?;
@@ -104,6 +123,10 @@ impl<'a> Lexer<'a> {
                     TokenKind::Label(lifetime_name, IdentKind::Normal)
                 }
                 rho_lexer::TokenKind::Whitespace => {
+                    let src = self.str_from(start);
+                    if let Some(newline) = memchr::memrchr(b'\n', src.as_bytes()) {
+                        self.indentation = (src.len() - newline) as u32;
+                    }
                     preceded_by_whitespace = true;
                     continue;
                 }
@@ -132,7 +155,7 @@ impl<'a> Lexer<'a> {
 
                     // Skip the leading `/**` or `/*!`
                     let content_start = start + 3;
-                    let content_end = self.pos - if terminated { 2 } else { 0 };
+                    let content_end = self.pos - terminated.then_or_default(2);
 
                     self.cook_doc_comment(
                         self.str_from_to(content_start, content_end),
@@ -141,10 +164,9 @@ impl<'a> Lexer<'a> {
                     )
                 }
             };
-            return Some((
-                Token::new(kind, Span::new(start, self.pos)),
-                preceded_by_whitespace,
-            ));
+            let token = Token::new(kind, Span::new(start, self.pos));
+            self.search.step(&token, self.indentation);
+            return Some((token, preceded_by_whitespace));
         }
     }
 
@@ -180,19 +202,24 @@ impl<'a> Lexer<'a> {
                 (LitKind::Float, self.intern(self.str_from_to(start, end)))
             }
             LiteralKind::Char { terminated } => {
-                self.cook_quoted(LitKind::Char, Mode::Char, start, end, 1, 1)
+                self.cook_quoted(LitKind::Char, Mode::Char, start, end, 1, terminated.into())
             }
             LiteralKind::Byte { terminated } => {
-                self.cook_quoted(LitKind::Byte, Mode::Byte, start, end, 2, 1)
+                self.cook_quoted(LitKind::Byte, Mode::Byte, start, end, 2, terminated.into())
             }
             LiteralKind::Str { terminated } => {
-                self.cook_quoted(LitKind::Str, Mode::Str, start, end, 1, 1)
+                self.cook_quoted(LitKind::Str, Mode::Str, start, end, 1, terminated.into())
             }
-            LiteralKind::ByteStr { terminated } => {
-                self.cook_quoted(LitKind::ByteStr, Mode::ByteStr, start, end, 2, 1)
-            }
+            LiteralKind::ByteStr { terminated } => self.cook_quoted(
+                LitKind::ByteStr,
+                Mode::ByteStr,
+                start,
+                end,
+                2,
+                terminated.into(),
+            ),
             LiteralKind::CStr { terminated } => {
-                self.cook_quoted(LitKind::CStr, Mode::CStr, start, end, 2, 1)
+                self.cook_quoted(LitKind::CStr, Mode::CStr, start, end, 2, terminated.into())
             }
             LiteralKind::RawStr {
                 n_hashes,
@@ -205,7 +232,7 @@ impl<'a> Lexer<'a> {
                         start,
                         end,
                         2 + n as u32,
-                        1 + n as u32,
+                        terminated.then_or_default(1 + n as u32),
                     )
                 } else {
                     (LitKind::StrRaw(u8::MAX), self.intern(""))
@@ -222,7 +249,7 @@ impl<'a> Lexer<'a> {
                         start,
                         end,
                         3 + n as u32,
-                        1 + n as u32,
+                        terminated.then_or_default(1 + n as u32),
                     )
                 } else {
                     (LitKind::ByteStrRaw(u8::MAX), self.intern(""))
@@ -239,7 +266,7 @@ impl<'a> Lexer<'a> {
                         start,
                         end,
                         3 + n as u32,
-                        1 + n as u32,
+                        terminated.then_or_default(1 + n as u32),
                     )
                 } else {
                     (LitKind::CStrRaw(u8::MAX), self.intern(""))
@@ -280,5 +307,13 @@ impl<'a> Lexer<'a> {
             kind,
             self.intern(self.str_from_to(content_start, content_end)),
         )
+    }
+}
+
+impl Iterator for Lexer<'_> {
+    type Item = (Token, bool);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.bump()
     }
 }

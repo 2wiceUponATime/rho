@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "packages/rho-ast",
     "packages/rho-cursor",
+    "packages/rho-data-structures",
     "packages/rho-debug",
     "packages/rho-dev",
     "packages/rho-errors",

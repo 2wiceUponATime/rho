@@ -3,27 +3,28 @@
 // Derived from `rustc_ast::token`
 
 use rho_interner::Symbol;
+use rho_macros::DebugWith;
 use rho_span::Span;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum IdentKind {
     Normal,
     Raw,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum CommentKind {
     Line,
     Block,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum AttrStyle {
     Outer,
     Inner,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum TokenKind {
     /* Expression-operator symbols. */
     /// `=`
@@ -157,8 +158,18 @@ impl TokenKind {
             _ => None,
         }
     }
+
+    pub fn close_delim(&self) -> Option<Delimiter> {
+        match self {
+            Self::CloseParen => Some(Delimiter::Parenthesis),
+            Self::CloseBrace => Some(Delimiter::Brace),
+            Self::CloseBracket => Some(Delimiter::Bracket),
+            _ => None,
+        }
+    }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delimiter {
     /// `( ... )`
     Parenthesis,
@@ -168,7 +179,7 @@ pub enum Delimiter {
     Bracket,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum LitKind {
     Byte,
     Char,
@@ -183,13 +194,14 @@ pub enum LitKind {
 }
 
 /// A literal token.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub struct Lit {
     pub kind: LitKind,
     pub symbol: Symbol,
     pub suffix: Option<Symbol>,
 }
 
+#[derive(DebugWith)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,

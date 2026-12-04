@@ -1,7 +1,11 @@
 use std::{fs, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use rho_lexer::Lexer;
+use rho_debug::{DebugWith, Has};
+use rho_interner::Interner;
+use rho_parse::lexer::Lexer;
+use rho_session::parse::ParseSess;
+use rho_span::source_map::{SourceLocation, SourceMap};
 
 #[derive(Parser)]
 struct Cli {
@@ -11,6 +15,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    LexRaw(Input),
     Lex(Input),
 }
 
@@ -23,14 +28,59 @@ struct Input {
     file: Option<PathBuf>,
 }
 
+struct DebugCtx<'a> {
+    source_map: &'a SourceMap,
+    interner: &'a Interner,
+}
+
+impl Has<SourceMap> for DebugCtx<'_> {
+    fn get(&self) -> &SourceMap {
+        self.source_map
+    }
+}
+
+impl Has<Interner> for DebugCtx<'_> {
+    fn get(&self) -> &Interner {
+        self.interner
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Lex(input) => {
+        Commands::LexRaw(input) => {
             let file = input.src.unwrap_or_else(|| {
                 fs::read_to_string(input.file.unwrap()).expect("error reading file")
             });
-            println!("{:#?}", Lexer::new(&file).collect::<Vec<_>>())
+            println!("{:#?}", rho_lexer::Lexer::new(&file).collect::<Vec<_>>())
+        }
+        Commands::Lex(input) => {
+            let psess = ParseSess::new();
+            let (src, location) = input
+                .src
+                .map(|src| (src, SourceLocation::Virtual("<arg>".to_owned())))
+                .unwrap_or_else(|| {
+                    let path = input.file.unwrap();
+                    (
+                        fs::read_to_string(&path).expect("error reading file"),
+                        SourceLocation::File(path),
+                    )
+                });
+            let mut source_map = psess.source_map.borrow_mut();
+            let file = source_map.add_file(src, location);
+            let tokens: Vec<_> = Lexer::new(&file.src, &psess, file.start).collect();
+            for (token, preceded_by_whitespace) in tokens {
+                if preceded_by_whitespace {
+                    println!("Whitespace");
+                }
+                println!(
+                    "{:#?}",
+                    token.debug(&DebugCtx {
+                        source_map: &source_map,
+                        interner: &psess.interner.borrow(),
+                    })
+                )
+            }
         }
     }
 }
