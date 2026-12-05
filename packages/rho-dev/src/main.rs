@@ -1,7 +1,9 @@
 use std::{fs, path::PathBuf};
 
+use annotate_snippets::{Renderer, renderer::DecorStyle};
 use clap::{Args, Parser, Subcommand};
 use rho_debug::{DebugWith, Has};
+use rho_errors::create_report;
 use rho_interner::Interner;
 use rho_parse::lexer::Lexer;
 use rho_session::parse::ParseSess;
@@ -68,7 +70,9 @@ fn main() {
                 });
             let mut source_map = psess.source_map.borrow_mut();
             let file = source_map.add_file(src, location);
-            let tokens: Vec<_> = Lexer::new(&file.src, &psess, file.start).collect();
+            let mut lexer = Lexer::new(&file.src, &psess, file.start);
+            let tokens = lexer.by_ref().collect::<Vec<_>>();
+            lexer.finish();
             for (token, preceded_by_whitespace) in tokens {
                 if preceded_by_whitespace {
                     println!("Whitespace");
@@ -81,6 +85,14 @@ fn main() {
                     })
                 )
             }
+            let mut diagnostics = psess.diagnostics.borrow_mut();
+            diagnostics.sort();
+            let mut groups = vec![];
+            for d in &diagnostics.diagnostics {
+                groups.push(create_report(&source_map, d));
+            }
+            let renderer = Renderer::styled().decor_style(DecorStyle::Unicode);
+            anstream::println!("{}", renderer.render(&groups));
         }
     }
 }

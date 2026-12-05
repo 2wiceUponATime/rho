@@ -385,7 +385,6 @@ impl<'a> Lexer<'a> {
                         }
                         Some('\'') => {
                             self.cursor.bump();
-                            println!("char at {:?}", self.cursor.get_ref().as_str());
                             let (terminated, suffix_start) = self.char(start);
                             return TokenKind::Literal {
                                 kind: LiteralKind::Byte { terminated },

@@ -2,3 +2,7 @@
 name = "rho-data-structures"
 version = "0.1.0"
 edition = "2024"
+
+[dependencies]
+derive-where = "1.7.0"
+nonmax = "0.5.5"

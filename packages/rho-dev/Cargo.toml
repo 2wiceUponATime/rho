@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+annotate-snippets = "0.12.18"
 anstream = "1.0.0"
 clap = { version = "4.6.10", features = ["derive"] }
 rho-debug = { version = "0.1.0", path = "../rho-debug" }
+rho-errors = { version = "0.1.0", path = "../rho-errors" }
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-lexer = { version = "0.1.0", path = "../rho-lexer" }
 rho-parse = { version = "0.1.0", path = "../rho-parse" }

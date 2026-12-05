@@ -2,6 +2,8 @@ use std::fmt::{self, Debug};
 
 use rho_macros::impl_debug_with;
 
+pub use rho_macros::DebugWith;
+
 pub trait DebugWith<Ctx: ?Sized> {
     fn fmt(&self, ctx: &Ctx, f: &mut fmt::Formatter<'_>) -> fmt::Result;
 

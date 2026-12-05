@@ -1,7 +1,11 @@
-use std::ops::{Index, IndexMut};
+use std::{
+    fmt,
+    ops::{Index, IndexMut},
+};
 
 use nonmax::NonMaxU32;
 use rho_ast::token::{Delimiter, Token};
+use rho_data_structures::parent_tree::{Key, ParentTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Partner(NonMaxU32);
@@ -18,14 +22,18 @@ impl Partner {
 
 const BEAM_WIDTH: usize = 8;
 
-#[derive(Clone, Copy)]
+fn indentation_diff_cost(a: u32, b: u32) -> u32 {
+    a.abs_diff(b).div_ceil(4)
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Frame {
     delim: Delimiter,
     open: Partner,
     indentation: u32,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct SingleHyp {
     stack: Vec<Frame>,
 }
@@ -36,69 +44,158 @@ impl SingleHyp {
     }
 }
 
-struct Node {
-    frame: Frame,
-    parent: Option<NonMaxU32>,
-}
-
-struct PairNode {
+#[derive(Debug)]
+struct Pair {
     open: Partner,
     close: Partner,
-    parent: Option<NonMaxU32>,
 }
 
 struct Hyp {
-    top: u32,
-    pairs: Option<NonMaxU32>,
+    stack: Option<Key<Frame>>,
+    pairs: Option<Key<Pair>>,
     cost: u32,
 }
 
 struct Beam {
-    nodes: Vec<Node>,
-    pairs: Vec<PairNode>,
+    frames: ParentTree<Frame>,
+    pairs: ParentTree<Pair>,
     hyps: Vec<Hyp>,
 }
 
 impl Beam {
-    pub fn pair(&mut self, node: PairNode) -> NonMaxU32 {
-        let idx = self.pairs.len() as u32;
-        self.pairs.push(node);
-        NonMaxU32::new(idx).expect("delimiter matcher overflow")
+    pub fn step_open(&mut self, delim: Delimiter, here: Partner, indentation: u32) {
+        for hyp in &mut self.hyps {
+            hyp.stack = Some(self.frames.push(
+                Frame {
+                    delim,
+                    open: here,
+                    indentation,
+                },
+                hyp.stack,
+            ))
+        }
+    }
+
+    pub fn step_close(&mut self, delim: Delimiter, here: Partner, indentation: u32) {
+        let mut new_hyps = vec![];
+        for hyp in &mut self.hyps {
+            if let Some(key) = hyp.stack {
+                let frame = self.frames[key];
+                if frame.delim == delim {
+                    hyp.stack = self.frames.parent_of(key);
+                } else {
+                    // Stray closing delimiter
+                    hyp.cost += 1;
+
+                    // Mismatched opening and closing delimiters
+                    let pairs = Some(self.pairs.push(
+                        Pair {
+                            open: frame.open,
+                            close: here,
+                        },
+                        hyp.pairs,
+                    ));
+                    let parent = self.frames.parent_of(key);
+                    new_hyps.push(Hyp {
+                        stack: parent,
+                        pairs,
+                        cost: hyp.cost + frame.indentation.abs_diff(indentation).div_ceil(4),
+                    });
+
+                    // Pair with the nearest matching opening delimiter, ignoring any above it.
+                    // Example: `[ ( ( ]` -> `[ ]`
+                    for (i, (key, frame)) in self.frames.entries_from(parent).enumerate() {
+                        if frame.delim == delim {
+                            let pairs = Some(self.pairs.push(
+                                Pair {
+                                    open: frame.open,
+                                    close: here,
+                                },
+                                hyp.pairs,
+                            ));
+                            new_hyps.push(Hyp {
+                                stack: self.frames.parent_of(key),
+                                pairs,
+                                cost: hyp.cost
+                                    + i as u32
+                                    + indentation_diff_cost(indentation, frame.indentation),
+                            });
+                            break;
+                        }
+                    }
+                }
+            } else {
+                hyp.cost += 1;
+            }
+        }
+        self.hyps.extend(new_hyps);
+        // TODO: prune when `self.hyps.len() > BEAM_WIDTH`
     }
 }
 
 impl From<SingleHyp> for Beam {
     fn from(value: SingleHyp) -> Self {
         let hyps = vec![Hyp {
-            top: value.stack.len() as u32 - 1,
+            stack: value
+                .stack
+                .len()
+                .checked_sub(1)
+                .map(|l| Key::from_index(l).expect("delimiter stack overflow")),
             pairs: None,
-            cost: 0,
+            cost: 1,
         }];
-        let nodes = value
-            .stack
-            .into_iter()
-            .enumerate()
-            .map(|(i, frame)| Node {
-                frame,
-                parent: NonMaxU32::new((i as u32).wrapping_sub(1)),
-            })
-            .collect();
+        let mut nodes = ParentTree::new();
+        let mut parent = None;
+        for frame in value.stack {
+            parent = Some(nodes.push(frame, parent));
+        }
         Self {
-            nodes,
-            pairs: vec![],
+            frames: nodes,
+            pairs: ParentTree::new(),
             hyps,
         }
     }
 }
 
+impl fmt::Debug for Beam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = f.debug_list();
+        for hyp in &self.hyps {
+            list.entry(&fmt::from_fn(|f| {
+                f.debug_struct("Hyp")
+                    .field(
+                        "stack",
+                        &fmt::from_fn(|f| {
+                            f.debug_list()
+                                .entries(self.frames.nodes_from(hyp.stack))
+                                .finish()
+                        }),
+                    )
+                    .field(
+                        "pairs",
+                        &fmt::from_fn(|f| {
+                            f.debug_list()
+                                .entries(self.pairs.nodes_from(hyp.pairs))
+                                .finish()
+                        }),
+                    )
+                    .field("cost", &hyp.cost)
+                    .finish()
+            }));
+        }
+        list.finish()
+    }
+}
+
+#[derive(Debug)]
 enum SearchState {
     Single(SingleHyp),
     Beam(Box<Beam>),
 }
 
+#[derive(Debug)]
 pub struct Search {
     state: SearchState,
-    pos: u32,
     // Used by the single-hypothesis state
     partners: Vec<Option<Partner>>,
 }
@@ -107,7 +204,6 @@ impl Search {
     pub const fn new() -> Self {
         Self {
             state: SearchState::Single(SingleHyp::new()),
-            pos: 0,
             partners: vec![],
         }
     }
@@ -126,7 +222,7 @@ impl Search {
                     open: here,
                     indentation,
                 }),
-                SearchState::Beam(beam) => todo!(),
+                SearchState::Beam(beam) => beam.step_open(delim, here, indentation),
             }
         } else if let Some(delim) = token.kind.close_delim() {
             match &mut self.state {
@@ -137,26 +233,56 @@ impl Search {
                             self[frame.open] = Some(here);
                             self[here] = Some(frame.open);
                         } else {
-                            // Stray closing delimiter, skip it
+                            // Stray closing delimiter
                             let mut beam = Beam::from(std::mem::take(hyp));
-                            // Mismatched closing delimiter
-                            let pairs = Some(beam.pair(PairNode {
-                                open: frame.open,
-                                close: here,
-                                parent: None,
-                            }));
+
+                            let top = beam.frames.last().unwrap();
+
+                            // Mismatched opening and closing delimiters
+                            let pairs = Some(beam.pairs.push(
+                                Pair {
+                                    open: frame.open,
+                                    close: here,
+                                },
+                                None,
+                            ));
+                            let parent = beam.frames.parent_of(top);
                             beam.hyps.push(Hyp {
-                                top: beam.nodes.len() as u32 - 1,
+                                stack: parent,
                                 pairs,
-                                cost: frame.indentation.abs_diff(indentation).div_ceil(4),
+                                cost: 1 + indentation_diff_cost(indentation, frame.indentation),
                             });
+
+                            // Pair with the nearest matching opening delimiter, ignoring any above it.
+                            // Example: `[ ( ( ]` -> `[ ]`
+                            for (i, (key, frame)) in beam.frames.entries_from(parent).enumerate() {
+                                if frame.delim == delim {
+                                    let pairs = Some(beam.pairs.push(
+                                        Pair {
+                                            open: frame.open,
+                                            close: here,
+                                        },
+                                        None,
+                                    ));
+                                    beam.hyps.push(Hyp {
+                                        stack: beam.frames.parent_of(key),
+                                        pairs,
+                                        cost: 1
+                                            + i as u32
+                                            + indentation_diff_cost(indentation, frame.indentation),
+                                    });
+                                    break;
+                                }
+                            }
                             self.state = SearchState::Beam(Box::new(beam));
                         }
-                    } else {
-                        todo!()
                     }
+                    // TODO: retroactively insert an opener, for example:
+                    // fn main() <- track indentation increase without opening delimiter
+                    //     println!("Hello, World!")
+                    // }
                 }
-                SearchState::Beam(beam) => {}
+                SearchState::Beam(beam) => beam.step_close(delim, here, indentation),
             }
         }
     }

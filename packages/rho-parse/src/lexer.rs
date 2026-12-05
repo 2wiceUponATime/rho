@@ -125,7 +125,7 @@ impl<'a> Lexer<'a> {
                 rho_lexer::TokenKind::Whitespace => {
                     let src = self.str_from(start);
                     if let Some(newline) = memchr::memrchr(b'\n', src.as_bytes()) {
-                        self.indentation = (src.len() - newline) as u32;
+                        self.indentation = (src.len() - newline - 1) as u32;
                     }
                     preceded_by_whitespace = true;
                     continue;
@@ -285,8 +285,8 @@ impl<'a> Lexer<'a> {
         suffix_len: u32,
     ) -> (LitKind, Symbol) {
         let content_start = start + prefix_len;
-        let content_end = start - suffix_len;
-        let lit_content = self.str_from_to(start, end);
+        let content_end = end - suffix_len;
+        let lit_content = self.str_from_to(content_start, content_end);
         check_for_errors(lit_content, mode, |range, err| {
             let span = Span::new(
                 content_start + range.start as u32,
@@ -307,6 +307,10 @@ impl<'a> Lexer<'a> {
             kind,
             self.intern(self.str_from_to(content_start, content_end)),
         )
+    }
+
+    pub fn finish(self) {
+        println!("{:#?}", self.search);
     }
 }
 

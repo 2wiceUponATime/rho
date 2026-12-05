@@ -2,8 +2,8 @@
 
 // Derived from `rustc_ast::token`
 
+use rho_debug::DebugWith;
 use rho_interner::Symbol;
-use rho_macros::DebugWith;
 use rho_span::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
@@ -201,7 +201,7 @@ pub struct Lit {
     pub suffix: Option<Symbol>,
 }
 
-#[derive(DebugWith)]
+#[derive(Debug, DebugWith)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
