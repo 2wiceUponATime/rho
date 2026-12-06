@@ -193,6 +193,23 @@ pub enum LitKind {
     CStrRaw(u8),
 }
 
+impl LitKind {
+    pub fn describe(self) -> &'static str {
+        match self {
+            LitKind::Byte => "byte",
+            LitKind::Char => "character",
+            LitKind::Integer => "integer",
+            LitKind::Float => "float",
+            LitKind::Str => "string",
+            LitKind::StrRaw(_) => "raw string",
+            LitKind::ByteStr => "byte string",
+            LitKind::ByteStrRaw(_) => "raw byte string",
+            LitKind::CStr => "C string",
+            LitKind::CStrRaw(_) => "raw C string",
+        }
+    }
+}
+
 /// A literal token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub struct Lit {

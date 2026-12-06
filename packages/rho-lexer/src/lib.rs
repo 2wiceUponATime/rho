@@ -521,17 +521,17 @@ impl<'a> Lexer<'a> {
                         _ => None,
                     };
 
-                    let mut depth = 0u32;
+                    let mut depth = 1u32;
                     while let Some(c) = self.cursor.bump() {
                         match c {
                             '/' if self.cursor.eat('*') => {
                                 depth += 1;
                             }
                             '*' if self.cursor.eat('/') => {
+                                depth -= 1;
                                 if depth == 0 {
                                     break;
                                 }
-                                depth -= 1;
                             }
                             _ => {}
                         }

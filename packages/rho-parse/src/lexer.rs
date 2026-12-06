@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: The Rust Project Developers (see https://thanks.rust-lang.org)
 
+use derive_more::Constructor;
 use rho_ast::token::{AttrStyle, CommentKind, IdentKind, Lit, LitKind, Token, TokenKind};
 use rho_data_structures::bool_ext::BoolExt;
 use rho_interner::Symbol;
 use rho_lexer::{DocStyle, LiteralKind};
-use rho_session::parse::{Diagnostic, DiagnosticKind, Level, ParseSess};
+use rho_session::parse::{Diagnostic, IntoDiagnostic, Level, ParseSess};
 use rho_span::{BytePos, Span};
-use rustc_literal_escaper::{Mode, check_for_errors};
+use rustc_literal_escaper::{EscapeError, Mode, check_for_errors};
 
 use crate::delims::Search;
 
@@ -23,6 +24,168 @@ pub struct Lexer<'a> {
     /// The indentation  of the current line in bytes
     indentation: u32,
     search: Search,
+}
+
+#[derive(Constructor)]
+struct EscapeDiag {
+    err: EscapeError,
+    span: Span,
+}
+
+impl IntoDiagnostic for EscapeDiag {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(if self.err.is_fatal() {
+                Level::Error
+            } else {
+                Level::Warning
+            })
+            .span(self.span)
+            .message(
+                match self.err {
+                    EscapeError::ZeroChars | EscapeError::MoreThanOneChar => {
+                        "expected exactly one character in literal"
+                    }
+                    EscapeError::LoneSlash => r"expected continuation after `\`",
+                    EscapeError::InvalidEscape => "invalid escape sequence",
+                    EscapeError::BareCarriageReturn
+                    | EscapeError::BareCarriageReturnInRawString => todo!(),
+                    EscapeError::EscapeOnlyChar => "expected this character to be escaped",
+                    EscapeError::TooShortHexEscape => {
+                        r"expected two digits in hex escape, like `\x4f`"
+                    }
+                    EscapeError::InvalidCharInHexEscape => "invalid hexadecimal digit in escape",
+                    EscapeError::OutOfRangeHexEscape => "character out of ASCII range",
+                    EscapeError::NoBraceInUnicodeEscape => {
+                        r"expected `{` after `\u`, like `\u{20ac}`"
+                    }
+                    EscapeError::InvalidCharInUnicodeEscape => {
+                        "unexpected character in Unicode escape"
+                    }
+                    EscapeError::EmptyUnicodeEscape => "empty Unicode escape",
+                    EscapeError::UnclosedUnicodeEscape => "Unicode escape missing closing `}`",
+                    EscapeError::LeadingUnderscoreUnicodeEscape => {
+                        "leading underscore in Unicode escape"
+                    }
+                    EscapeError::OverlongUnicodeEscape
+                    | EscapeError::LoneSurrogateUnicodeEscape
+                    | EscapeError::OutOfRangeUnicodeEscape => "invalid Unicode character",
+                    EscapeError::UnicodeEscapeInByte => "Unicode escape in byte is not allowed",
+                    EscapeError::NonAsciiCharInByte => "non-ASCII character in byte literal",
+                    EscapeError::NulInCStr => "null character in C string",
+                    EscapeError::UnskippedWhitespaceWarning => "this whitespace is not skipped",
+                    EscapeError::MultipleSkippedLinesWarning => {
+                        r"multiple lines skipped after line ending with `\`"
+                    }
+                }
+                .to_owned(),
+            )
+            .notes(vec![])
+            .build()
+    }
+}
+
+#[derive(Constructor)]
+struct InvalidLabel {
+    span: Span,
+}
+
+impl IntoDiagnostic for InvalidLabel {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(Level::Error)
+            .span(self.span)
+            .message("invalid label".to_owned())
+            .notes(vec!["labels must be identifiers like `foo`".to_owned()])
+            .build()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum UnterminatedKind {
+    BlockComment,
+    Literal(LitKind),
+}
+
+impl UnterminatedKind {
+    fn message(self) -> String {
+        match self {
+            Self::BlockComment => "missing trailing `*/` to terminate block comment".to_owned(),
+            Self::Literal(kind) => format!("unterminated {} literal", kind.describe()),
+        }
+    }
+}
+
+#[derive(Constructor)]
+struct Unterminated {
+    kind: UnterminatedKind,
+    span: Span,
+}
+
+impl Unterminated {
+    pub fn block_comment(span: Span) -> Self {
+        Self {
+            kind: UnterminatedKind::BlockComment,
+            span,
+        }
+    }
+
+    pub fn literal(kind: LitKind, span: Span) -> Self {
+        Self {
+            kind: UnterminatedKind::Literal(kind),
+            span,
+        }
+    }
+}
+
+impl IntoDiagnostic for Unterminated {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(Level::Error)
+            .span(self.span)
+            .message(self.kind.message())
+            .notes(vec![])
+            .build()
+    }
+}
+
+struct TooManyHashes(Span);
+
+impl IntoDiagnostic for TooManyHashes {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(Level::Error)
+            .span(self.0)
+            .message("too many hashes in raw string literal".to_owned())
+            .notes(vec![
+                "raw strings may be delimited by at most 254 `#` symbols".to_owned(),
+            ])
+            .build()
+    }
+}
+
+#[derive(Constructor)]
+struct UnexpectedCharacters {
+    plural: bool,
+    span: Span,
+}
+
+impl IntoDiagnostic for UnexpectedCharacters {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(Level::Error)
+            .span(self.span)
+            .message(
+                if self.plural {
+                    "unexpected characters"
+                } else {
+                    "unexpected character"
+                }
+                .to_owned(),
+            )
+            .notes(vec![])
+            .build()
+    }
 }
 
 impl<'a> Lexer<'a> {
@@ -61,6 +224,10 @@ impl<'a> Lexer<'a> {
         &self.src[self.src_index(start)..self.src_index(end)]
     }
 
+    fn span_from(&self, start: BytePos) -> Span {
+        Span::new(start, self.pos)
+    }
+
     pub fn bump(&mut self) -> Option<(Token, bool)> {
         let mut preceded_by_whitespace = false;
         loop {
@@ -70,7 +237,10 @@ impl<'a> Lexer<'a> {
 
             let kind = match token.kind {
                 rho_lexer::TokenKind::Unknown => {
-                    // TODO: unknown characters error
+                    self.psess.emit(UnexpectedCharacters::new(
+                        token.len > 1,
+                        self.span_from(start),
+                    ));
                     continue;
                 }
                 rho_lexer::TokenKind::Semi => TokenKind::Semi,
@@ -118,8 +288,11 @@ impl<'a> Lexer<'a> {
                     })
                 }
                 rho_lexer::TokenKind::Label { valid_start } => {
+                    if !valid_start {
+                        self.psess
+                            .emit(InvalidLabel::new(self.span_from(start + 1)));
+                    }
                     let lifetime_name = self.intern_nfc(self.str_from(start + 1));
-                    // TODO: emit "invalid label" diagnostic
                     TokenKind::Label(lifetime_name, IdentKind::Normal)
                 }
                 rho_lexer::TokenKind::Whitespace => {
@@ -148,6 +321,13 @@ impl<'a> Lexer<'a> {
                     doc_style,
                     terminated,
                 } => {
+                    if !terminated {
+                        self.psess.emit(Unterminated::block_comment(Span::new(
+                            start,
+                            start + 2 + doc_style.is_some().into(),
+                        )));
+                    }
+
                     let Some(doc_style) = doc_style else {
                         preceded_by_whitespace = true;
                         continue;
@@ -190,10 +370,7 @@ impl<'a> Lexer<'a> {
         end: BytePos,
         kind: rho_lexer::LiteralKind,
     ) -> (LitKind, Symbol) {
-        // TODO:
-        // - unterminated errors
-        // - "too many hashes" errors
-        // - number validation
+        // TODO: number validation
         match kind {
             LiteralKind::Int { base } => {
                 (LitKind::Integer, self.intern(self.str_from_to(start, end)))
@@ -201,26 +378,51 @@ impl<'a> Lexer<'a> {
             LiteralKind::Float { base } => {
                 (LitKind::Float, self.intern(self.str_from_to(start, end)))
             }
-            LiteralKind::Char { terminated } => {
-                self.cook_quoted(LitKind::Char, Mode::Char, start, end, 1, terminated.into())
-            }
-            LiteralKind::Byte { terminated } => {
-                self.cook_quoted(LitKind::Byte, Mode::Byte, start, end, 2, terminated.into())
-            }
-            LiteralKind::Str { terminated } => {
-                self.cook_quoted(LitKind::Str, Mode::Str, start, end, 1, terminated.into())
-            }
+            LiteralKind::Char { terminated } => self.cook_quoted(
+                LitKind::Char,
+                Mode::Char,
+                start,
+                end,
+                terminated,
+                1,
+                terminated.into(),
+            ),
+            LiteralKind::Byte { terminated } => self.cook_quoted(
+                LitKind::Byte,
+                Mode::Byte,
+                start,
+                end,
+                terminated,
+                2,
+                terminated.into(),
+            ),
+            LiteralKind::Str { terminated } => self.cook_quoted(
+                LitKind::Str,
+                Mode::Str,
+                start,
+                end,
+                terminated,
+                1,
+                terminated.into(),
+            ),
             LiteralKind::ByteStr { terminated } => self.cook_quoted(
                 LitKind::ByteStr,
                 Mode::ByteStr,
                 start,
                 end,
+                terminated,
                 2,
                 terminated.into(),
             ),
-            LiteralKind::CStr { terminated } => {
-                self.cook_quoted(LitKind::CStr, Mode::CStr, start, end, 2, terminated.into())
-            }
+            LiteralKind::CStr { terminated } => self.cook_quoted(
+                LitKind::CStr,
+                Mode::CStr,
+                start,
+                end,
+                terminated,
+                2,
+                terminated.into(),
+            ),
             LiteralKind::RawStr {
                 n_hashes,
                 terminated,
@@ -231,10 +433,12 @@ impl<'a> Lexer<'a> {
                         Mode::RawByteStr,
                         start,
                         end,
+                        terminated,
                         2 + n as u32,
                         terminated.then_or_default(1 + n as u32),
                     )
                 } else {
+                    self.psess.emit(TooManyHashes(self.span_from(start)));
                     (LitKind::StrRaw(u8::MAX), self.intern(""))
                 }
             }
@@ -248,10 +452,12 @@ impl<'a> Lexer<'a> {
                         Mode::RawByteStr,
                         start,
                         end,
+                        terminated,
                         3 + n as u32,
                         terminated.then_or_default(1 + n as u32),
                     )
                 } else {
+                    self.psess.emit(TooManyHashes(self.span_from(start)));
                     (LitKind::ByteStrRaw(u8::MAX), self.intern(""))
                 }
             }
@@ -265,10 +471,12 @@ impl<'a> Lexer<'a> {
                         Mode::RawCStr,
                         start,
                         end,
+                        terminated,
                         3 + n as u32,
                         terminated.then_or_default(1 + n as u32),
                     )
                 } else {
+                    self.psess.emit(TooManyHashes(self.span_from(start)));
                     (LitKind::CStrRaw(u8::MAX), self.intern(""))
                 }
             }
@@ -281,9 +489,15 @@ impl<'a> Lexer<'a> {
         mode: Mode,
         start: BytePos,
         end: BytePos,
+        terminated: bool,
         prefix_len: u32,
         suffix_len: u32,
     ) -> (LitKind, Symbol) {
+        if !terminated {
+            self.psess
+                .emit(Unterminated::literal(kind, Span::new(start, end)));
+        }
+
         let content_start = start + prefix_len;
         let content_end = end - suffix_len;
         let lit_content = self.str_from_to(content_start, content_end);
@@ -292,15 +506,7 @@ impl<'a> Lexer<'a> {
                 content_start + range.start as u32,
                 content_start + range.end as u32,
             );
-            self.psess.diagnostic(Diagnostic::new(
-                if err.is_fatal() {
-                    Level::Error
-                } else {
-                    Level::Warning
-                },
-                DiagnosticKind::Escape(err),
-                span,
-            ));
+            self.psess.emit(EscapeDiag::new(err, span));
         });
 
         (

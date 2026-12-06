@@ -1,4 +1,4 @@
-use derive_more::{BitAnd, BitOr, BitXor};
+use std::range::Range;
 
 use crate::Symbol;
 
@@ -15,33 +15,11 @@ const _: () = {
     );
 };
 
-#[derive(Default, Clone, Copy, BitAnd, BitOr, BitXor)]
-pub struct KwSet(pub KwBits);
-
-impl KwSet {
-    pub const fn new() -> Self {
-        Self(0)
-    }
-
-    pub const fn add(&mut self, sym: Symbol) {
-        if sym.index() < COUNT {
-            self.0 |= 1 << sym.index();
-        }
-    }
-
-    pub const fn with(mut self, sym: Symbol) -> Self {
-        self.add(sym);
-        self
-    }
-
-    pub const fn from_symbols(syms: &[Symbol]) -> Self {
-        let mut result = Self::new();
-        let mut i = 0;
-        while i < syms.len() {
-            result.add(syms[i]);
-            i += 1;
-        }
-        result
+const fn range_from_slice(items: &[Symbol]) -> Range<Symbol> {
+    assert!(items.len() > 0, "empty symbol range");
+    Range {
+        start: items[0],
+        end: items[items.len() - 1],
     }
 }
 
@@ -53,7 +31,7 @@ macro_rules! keywords {
         })*
     ) => {
         keywords!(@kws 0; $($($name)+)*);
-        $(pub const $group: KwSet = KwSet::from_symbols(&[$($name,)+]);)*
+        $(pub const $group: Range<Symbol> = range_from_slice(&[$($name,)+]);)*
         pub const KEYWORDS: &[&'static str] = &[$($(keywords!(@kw $kw),)+)*];
         pub const SYMBOLS: &[Symbol] = &[$($($name,)+)*];
         pub const COUNT: u32 = KEYWORDS.len() as u32;

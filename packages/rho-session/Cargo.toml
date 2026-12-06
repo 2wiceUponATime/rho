@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bon = "3.10.3"
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-span = { version = "0.1.0", path = "../rho-span" }
 rustc-literal-escaper = "0.0.8"

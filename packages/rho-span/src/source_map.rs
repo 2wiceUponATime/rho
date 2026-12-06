@@ -82,12 +82,12 @@ impl SourceFile {
             .unwrap_or(RelativeBytePos(self.src.len() as u32))
     }
 
-    pub fn src_at(&self, lo: RelativeBytePos, hi: RelativeBytePos) -> &str {
-        &self.src[lo.0 as usize..hi.0 as usize]
+    pub fn str_from_to(&self, start: RelativeBytePos, end: RelativeBytePos) -> &str {
+        &self.src[start.0 as usize..end.0 as usize]
     }
 
-    pub fn src_from(&self, lo: RelativeBytePos) -> &str {
-        &self.src[lo.0 as usize..]
+    pub fn str_from(&self, start: RelativeBytePos) -> &str {
+        &self.src[start.0 as usize..]
     }
 }
 

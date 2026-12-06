@@ -12,6 +12,7 @@ use crate::source_map::SourceMap;
 
 pub mod source_map;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spanned<T> {
     pub node: T,
     pub span: Span,
@@ -83,7 +84,7 @@ impl<T: Has<SourceMap> + ?Sized> DebugWith<T> for BytePos {
         let row = file.row(relative);
         let row_start = file.row_start(row);
         let offset = relative - row_start;
-        let line = file.src_at(row_start, file.row_end(row));
+        let line = file.str_from_to(row_start, file.row_end(row));
         let col = line
             .grapheme_indices(true)
             .position(|(i, _)| i as u32 >= offset)
