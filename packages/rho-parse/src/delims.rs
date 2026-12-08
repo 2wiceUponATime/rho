@@ -1,8 +1,10 @@
+// To be removed when `brackets.rs` is done
+
 use std::{
     collections::HashMap,
     fmt,
     hash::{DefaultHasher, Hash, Hasher},
-    ops::{Index, IndexMut},
+    ops::Index,
 };
 
 use nonmax::NonMaxU32;
@@ -31,8 +33,15 @@ fn indentation_diff_cost(a: u32, b: u32) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Frame {
     delim: Delimiter,
-    open: Partner,
+    open: Opener,
     indentation: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opener {
+    Real(Partner),
+    /// Synthetic opener inserted before the token
+    Inserted(Partner),
 }
 
 #[derive(Debug, Default)]
@@ -48,10 +57,12 @@ impl SingleHyp {
 
 #[derive(Debug)]
 struct Pair {
-    open: Partner,
+    open: Opener,
     close: Partner,
+    delim: Delimiter,
 }
 
+#[derive(Debug)]
 struct Hyp {
     stack: Option<Key<Frame>>,
     pairs: Option<Key<Pair>>,
@@ -79,7 +90,7 @@ impl Beam {
             hyp.stack = Some(self.frames.push(
                 Frame {
                     delim,
-                    open: here,
+                    open: Opener::Real(here),
                     indentation,
                 },
                 hyp.stack,
@@ -103,6 +114,7 @@ impl Beam {
                         Pair {
                             open: frame.open,
                             close: here,
+                            delim,
                         },
                         hyp.pairs,
                     ));
@@ -121,6 +133,7 @@ impl Beam {
                                 Pair {
                                     open: frame.open,
                                     close: here,
+                                    delim,
                                 },
                                 hyp.pairs,
                             ));
@@ -171,8 +184,15 @@ impl Beam {
                 _ => {}
             }
         }
-
         self.hyps = hyps;
+    }
+
+    pub fn best(&mut self) -> &Hyp {
+        for hyp in &mut self.hyps {
+            hyp.cost += self.frames.nodes_from(hyp.stack).count() as u32;
+            hyp.stack = None;
+        }
+        self.hyps.iter().min_by_key(|h| h.cost).expect("empty beam")
     }
 }
 
@@ -237,32 +257,76 @@ enum SearchState {
 }
 
 #[derive(Debug)]
+pub struct SyntheticOpener {
+    pub index: Partner,
+    pub delim: Delimiter,
+    pub close: Partner,
+}
+
+#[derive(Debug)]
+pub struct Table {
+    partners: Vec<Option<Partner>>,
+    synthetic_openers: Vec<SyntheticOpener>,
+}
+
+impl Table {
+    pub const fn new() -> Self {
+        Self {
+            partners: vec![],
+            synthetic_openers: vec![],
+        }
+    }
+
+    fn partner_mut(&mut self, index: Partner) -> &mut Option<Partner> {
+        &mut self.partners[index.get() as usize]
+    }
+
+    fn add_pair(&mut self, open: Opener, close: Partner, delim: Delimiter) {
+        match open {
+            Opener::Real(index) => *self.partner_mut(index) = Some(close),
+            Opener::Inserted(index) => self.synthetic_openers.push(SyntheticOpener {
+                index,
+                delim,
+                close,
+            }),
+        }
+    }
+}
+
+impl Index<Partner> for Table {
+    type Output = Option<Partner>;
+
+    fn index(&self, index: Partner) -> &Self::Output {
+        &self.partners[index.get() as usize]
+    }
+}
+
+#[derive(Debug)]
 pub struct Search {
     state: SearchState,
-    // Used by the single-hypothesis state
-    partners: Vec<Option<Partner>>,
+    table: Table,
 }
 
 impl Search {
     pub const fn new() -> Self {
         Self {
             state: SearchState::Single(SingleHyp::new()),
-            partners: vec![],
+            table: Table::new(),
         }
     }
 
     fn here(&self) -> Partner {
-        Partner::new(self.partners.len() as u32)
+        Partner::new(self.table.partners.len() as u32)
     }
 
     pub fn step(&mut self, token: &Token, indentation: u32) {
         let here = self.here();
-        self.partners.push(None);
+        self.table.partners.push(None);
         if let Some(delim) = token.kind.open_delim() {
             match &mut self.state {
                 SearchState::Single(hyp) => hyp.stack.push(Frame {
                     delim,
-                    open: here,
+                    open: Opener::Real(here),
                     indentation,
                 }),
                 SearchState::Beam(beam) => beam.step_open(delim, here, indentation),
@@ -273,52 +337,17 @@ impl Search {
                     if let Some(&frame) = hyp.stack.last() {
                         if frame.delim == delim {
                             hyp.stack.pop();
-                            self[frame.open] = Some(here);
-                            self[here] = Some(frame.open);
+                            self.table.add_pair(frame.open, here, delim);
                         } else {
                             // Stray closing delimiter
                             let mut beam = Beam::from(std::mem::take(hyp));
-
-                            let top = beam.frames.last().unwrap();
-
-                            // Mismatched opening and closing delimiters
-                            let pairs = Some(beam.pairs.push(
-                                Pair {
-                                    open: frame.open,
-                                    close: here,
-                                },
-                                None,
-                            ));
-                            let parent = beam.frames.parent_of(top);
-                            beam.hyps.push(Hyp {
-                                stack: parent,
-                                pairs,
-                                cost: 1 + indentation_diff_cost(indentation, frame.indentation),
-                            });
-
-                            // Pair with the nearest matching opening delimiter, ignoring any above it.
-                            // Example: `[ ( ( ]` -> `[ ]`
-                            for (i, (key, frame)) in beam.frames.entries_from(parent).enumerate() {
-                                if frame.delim == delim {
-                                    let pairs = Some(beam.pairs.push(
-                                        Pair {
-                                            open: frame.open,
-                                            close: here,
-                                        },
-                                        None,
-                                    ));
-                                    beam.hyps.push(Hyp {
-                                        stack: beam.frames.parent_of(key),
-                                        pairs,
-                                        cost: 1
-                                            + i as u32
-                                            + indentation_diff_cost(indentation, frame.indentation),
-                                    });
-                                    break;
-                                }
-                            }
+                            beam.step_close(delim, here, indentation);
                             self.state = SearchState::Beam(Box::new(beam));
                         }
+                    } else {
+                        let mut beam = Beam::from(std::mem::take(hyp));
+                        beam.step_close(delim, here, indentation);
+                        self.state = SearchState::Beam(Box::new(beam));
                     }
                     // TODO: retroactively insert an opener, for example:
                     // fn main() <- track indentation increase without opening delimiter
@@ -332,8 +361,7 @@ impl Search {
                         let mut single = SingleHyp::new();
                         single.stack = beam.frames.nodes_from(hyp.stack).copied().collect();
                         for pair in beam.pairs.nodes_from(hyp.pairs) {
-                            self.partners[pair.open.get() as usize] = Some(pair.open);
-                            self.partners[pair.close.get() as usize] = Some(pair.close);
+                            self.table.add_pair(pair.open, pair.close, pair.delim);
                         }
                         self.state = SearchState::Single(single);
                     }
@@ -341,23 +369,20 @@ impl Search {
             }
         }
     }
+
+    pub fn finish(mut self) -> Table {
+        if let SearchState::Beam(mut beam) = self.state {
+            let key = beam.best().pairs;
+            for pair in beam.pairs.nodes_from(key) {
+                self.table.add_pair(pair.open, pair.close, pair.delim);
+            }
+        }
+        self.table
+    }
 }
 
 impl Default for Search {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Index<Partner> for Search {
-    type Output = Option<Partner>;
-
-    fn index(&self, index: Partner) -> &Self::Output {
-        &self.partners[index.get() as usize]
-    }
-}
-impl IndexMut<Partner> for Search {
-    fn index_mut(&mut self, index: Partner) -> &mut Self::Output {
-        &mut self.partners[index.get() as usize]
     }
 }

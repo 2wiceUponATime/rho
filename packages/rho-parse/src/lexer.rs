@@ -49,7 +49,9 @@ impl IntoDiagnostic for EscapeDiag {
                     EscapeError::LoneSlash => r"expected continuation after `\`",
                     EscapeError::InvalidEscape => "invalid escape sequence",
                     EscapeError::BareCarriageReturn
-                    | EscapeError::BareCarriageReturnInRawString => todo!(),
+                    | EscapeError::BareCarriageReturnInRawString => {
+                        r"raw carriage return in string"
+                    }
                     EscapeError::EscapeOnlyChar => "expected this character to be escaped",
                     EscapeError::TooShortHexEscape => {
                         r"expected two digits in hex escape, like `\x4f`"
@@ -516,7 +518,7 @@ impl<'a> Lexer<'a> {
     }
 
     pub fn finish(self) {
-        println!("{:#?}", self.search);
+        println!("{:#?}", self.search.finish());
     }
 }
 
