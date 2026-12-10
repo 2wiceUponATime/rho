@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use rho_span::Span;
 
-use crate::token::{Delimiter, Token};
+use crate::token::{Delimiter, Spacing, Token};
 
 pub enum TokenTree {
-    Token(Token, Spacing),
+    Token(Token),
     Delimited(DelimSpan, DelimSpacing, Delimiter, TokenStream),
 }
 
@@ -29,10 +29,4 @@ impl TokenStream {
     pub fn new(tts: Vec<TokenTree>) -> Self {
         Self(Arc::new(tts))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spacing {
-    Alone,
-    Joint,
 }

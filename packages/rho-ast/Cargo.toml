@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+derive_more = { version = "2.1.1", features = ["constructor"] }
 rho-debug = { version = "0.1.0", path = "../rho-debug" }
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-span = { version = "0.1.0", path = "../rho-span" }

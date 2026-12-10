@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-derive_more = { version = "2.1.1", features = ["add"] }
+derive_more = { version = "2.1.1", features = ["add", "try_from"] }
 indexmap = "2.14.2"
 nonmax = "0.5.5"
 rho-debug = { version = "0.1.0", path = "../rho-debug" }

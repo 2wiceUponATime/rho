@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: The Rust Project Developers (see https://thanks.rust-lang.org)
 
 use derive_more::Constructor;
-use rho_ast::token::{AttrStyle, CommentKind, IdentKind, Lit, LitKind, Token, TokenKind};
+use nonmax::NonMaxU32;
+use rho_ast::token::{AttrStyle, CommentKind, IdentKind, Lit, LitKind, Spacing, Token, TokenKind};
 use rho_data_structures::bool_ext::BoolExt;
 use rho_interner::Symbol;
 use rho_lexer::{DocStyle, LiteralKind};
 use rho_session::parse::{Diagnostic, IntoDiagnostic, Level, ParseSess};
 use rho_span::{BytePos, Span};
 use rustc_literal_escaper::{EscapeError, Mode, check_for_errors};
-
-use crate::delims::Search;
 
 pub struct Lexer<'a> {
     psess: &'a ParseSess,
@@ -22,8 +21,14 @@ pub struct Lexer<'a> {
     /// The raw lexer
     lexer: rho_lexer::Lexer<'a>,
     /// The indentation  of the current line in bytes
-    indentation: u32,
-    search: Search,
+    indent: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TriviaInfo {
+    pub first_on_line: bool,
+    /// None if the line started inside a block comment
+    pub indent: Option<NonMaxU32>,
 }
 
 #[derive(Constructor)]
@@ -198,8 +203,7 @@ impl<'a> Lexer<'a> {
             pos: start_pos,
             src,
             lexer: rho_lexer::Lexer::new(src),
-            indentation: 0,
-            search: Search::new(),
+            indent: Some(0),
         }
     }
 
@@ -230,8 +234,9 @@ impl<'a> Lexer<'a> {
         Span::new(start, self.pos)
     }
 
-    pub fn bump(&mut self) -> Option<(Token, bool)> {
-        let mut preceded_by_whitespace = false;
+    pub fn bump(&mut self) -> Option<(Token, TriviaInfo)> {
+        let mut spacing = Spacing::Joint;
+        let mut first_on_line = false;
         loop {
             let token = self.lexer.next()?;
             let start = self.pos;
@@ -300,14 +305,15 @@ impl<'a> Lexer<'a> {
                 rho_lexer::TokenKind::Whitespace => {
                     let src = self.str_from(start);
                     if let Some(newline) = memchr::memrchr(b'\n', src.as_bytes()) {
-                        self.indentation = (src.len() - newline - 1) as u32;
+                        first_on_line = true;
+                        self.indent = Some((src.len() - newline - 1) as u32);
                     }
-                    preceded_by_whitespace = true;
+                    spacing = Spacing::Alone;
                     continue;
                 }
                 rho_lexer::TokenKind::LineComment { doc_style } => {
                     let Some(doc_style) = doc_style else {
-                        preceded_by_whitespace = true;
+                        spacing = Spacing::Alone;
                         continue;
                     };
 
@@ -331,7 +337,17 @@ impl<'a> Lexer<'a> {
                     }
 
                     let Some(doc_style) = doc_style else {
-                        preceded_by_whitespace = true;
+                        if memchr::memchr(b'\n', self.str_from(start).as_bytes()).is_some() {
+                            // Here, the `let` statement has no meaningful indentation:
+                            //
+                            // ```
+                            // /*
+                            // declare the variable
+                            // */ let foo = 5;
+                            // ```
+                            self.indent = None;
+                        }
+                        spacing = Spacing::Alone;
                         continue;
                     };
 
@@ -346,9 +362,14 @@ impl<'a> Lexer<'a> {
                     )
                 }
             };
-            let token = Token::new(kind, Span::new(start, self.pos));
-            self.search.step(&token, self.indentation);
-            return Some((token, preceded_by_whitespace));
+            let token = Token::new(kind, Span::new(start, self.pos), spacing);
+            return Some((
+                token,
+                TriviaInfo {
+                    first_on_line,
+                    indent: self.indent.and_then(NonMaxU32::new),
+                },
+            ));
         }
     }
 
@@ -516,14 +537,10 @@ impl<'a> Lexer<'a> {
             self.intern(self.str_from_to(content_start, content_end)),
         )
     }
-
-    pub fn finish(self) {
-        println!("{:#?}", self.search.finish());
-    }
 }
 
 impl Iterator for Lexer<'_> {
-    type Item = (Token, bool);
+    type Item = (Token, TriviaInfo);
 
     fn next(&mut self) -> Option<Self::Item> {
         self.bump()

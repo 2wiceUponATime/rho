@@ -1,388 +1,298 @@
-// To be removed when `brackets.rs` is done
+use nonmax::NonMaxU32;
+use rho_ast::token::{
+    AttrStyle, Delimiter, IdentKind, Spacing, Token,
+    TokenKind::{self, *},
+};
+use rho_debug::DebugWith;
+use rho_interner::kw::{self, Keyword};
 
-use std::{
-    collections::HashMap,
-    fmt,
-    hash::{DefaultHasher, Hash, Hasher},
-    ops::Index,
+use crate::{
+    delims::token::{BracketTokenKind, DelimOwner, RepairInfo, TokenIndex},
+    lexer::{Lexer, TriviaInfo},
 };
 
-use nonmax::NonMaxU32;
-use rho_ast::token::{Delimiter, Token};
-use rho_data_structures::parent_tree::{Key, ParentTree};
+pub mod token;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Partner(NonMaxU32);
-
-impl Partner {
-    pub fn new(index: u32) -> Self {
-        Self(NonMaxU32::new(index).expect("token count overflow"))
-    }
-
-    pub fn get(self) -> u32 {
-        self.0.get()
-    }
+#[derive(Clone, Copy, Debug, DebugWith)]
+pub enum DiagnosticKind {
+    UnmatchedOpening,
+    UnmatchedClosing,
 }
 
-const BEAM_WIDTH: usize = 8;
-
-fn indentation_diff_cost(a: u32, b: u32) -> u32 {
-    a.abs_diff(b).div_ceil(4)
+#[derive(Clone, Copy, Debug, DebugWith)]
+pub enum Fix {
+    InsertBefore,
+    InsertAfter,
+    ReplaceWithError,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Frame {
-    delim: Delimiter,
-    open: Opener,
-    indentation: u32,
+#[derive(Clone, Copy, Debug, DebugWith)]
+pub struct Correction {
+    pub kind: DiagnosticKind,
+    pub token_index: TokenIndex,
+
+    pub fix: Fix,
+    pub fix_token_index: TokenIndex,
+
+    /// Set to true if multiple optimal paths tie/disagree on the repair.
+    pub is_tied: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Opener {
-    Real(Partner),
-    /// Synthetic opener inserted before the token
-    Inserted(Partner),
+#[derive(Clone, Copy)]
+enum Frame {
+    Delim { open: TokenIndex, delim: Delimiter },
+    Header { body_owner: DelimOwner },
 }
 
-#[derive(Debug, Default)]
-struct SingleHyp {
-    stack: Vec<Frame>,
+#[derive(Clone, Debug, DebugWith)]
+pub struct MatchedTokens {
+    pub tokens: Vec<Token>,
+    pub partners: Vec<Option<TokenIndex>>,
+    pub corrections: Vec<Correction>,
 }
 
-impl SingleHyp {
-    pub const fn new() -> Self {
-        Self { stack: vec![] }
-    }
+pub struct Matcher<'a> {
+    lexer: Lexer<'a>,
+    position: usize,
+    tokens: Vec<Token>,
+    /// Relative to the last checkpoint because it is only necessary for repair
+    trivia: Vec<TriviaInfo>,
+    partners: Vec<Option<TokenIndex>>,
+    stack: Vec<(TokenIndex, Delimiter)>,
+    corrections: Vec<Correction>,
+    /// The index of the last depth-0 item boundary
+    checkpoint: usize,
 }
 
-#[derive(Debug)]
-struct Pair {
-    open: Opener,
-    close: Partner,
-    delim: Delimiter,
-}
-
-#[derive(Debug)]
-struct Hyp {
-    stack: Option<Key<Frame>>,
-    pairs: Option<Key<Pair>>,
-    cost: u32,
-}
-
-struct Beam {
-    frames: ParentTree<Frame>,
-    pairs: ParentTree<Pair>,
-    hyps: Vec<Hyp>,
-}
-
-impl Beam {
-    fn signature(hyp: &Hyp, frames: &ParentTree<Frame>) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        for frame in frames.nodes_from(hyp.stack) {
-            frame.delim.hash(&mut hasher);
-            frame.indentation.hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
-    pub fn step_open(&mut self, delim: Delimiter, here: Partner, indentation: u32) {
-        for hyp in &mut self.hyps {
-            hyp.stack = Some(self.frames.push(
-                Frame {
-                    delim,
-                    open: Opener::Real(here),
-                    indentation,
-                },
-                hyp.stack,
-            ))
-        }
-    }
-
-    pub fn step_close(&mut self, delim: Delimiter, here: Partner, indentation: u32) {
-        let mut new_hyps = vec![];
-        for hyp in &mut self.hyps {
-            if let Some(key) = hyp.stack {
-                let frame = self.frames[key];
-                if frame.delim == delim {
-                    hyp.stack = self.frames.parent_of(key);
-                } else {
-                    // Stray closing delimiter
-                    hyp.cost += 1;
-
-                    // Mismatched opening and closing delimiters
-                    let pairs = Some(self.pairs.push(
-                        Pair {
-                            open: frame.open,
-                            close: here,
-                            delim,
-                        },
-                        hyp.pairs,
-                    ));
-                    let parent = self.frames.parent_of(key);
-                    new_hyps.push(Hyp {
-                        stack: parent,
-                        pairs,
-                        cost: hyp.cost + indentation_diff_cost(indentation, frame.indentation),
-                    });
-
-                    // Pair with the nearest matching opening delimiter, ignoring any above it.
-                    // Example: `[ ( ( ]` -> `[ ]`
-                    for (i, (key, frame)) in self.frames.entries_from(parent).enumerate() {
-                        if frame.delim == delim {
-                            let pairs = Some(self.pairs.push(
-                                Pair {
-                                    open: frame.open,
-                                    close: here,
-                                    delim,
-                                },
-                                hyp.pairs,
-                            ));
-                            new_hyps.push(Hyp {
-                                stack: self.frames.parent_of(key),
-                                pairs,
-                                cost: hyp.cost
-                                    + i as u32
-                                    + indentation_diff_cost(indentation, frame.indentation),
-                            });
-                            break;
-                        }
-                    }
-                }
-            } else {
-                hyp.cost += 1;
-            }
-        }
-
-        let mut hyps: Vec<Hyp> = vec![];
-        let mut map: HashMap<u64, usize> = HashMap::new();
-
-        for hyp in self.hyps.drain(..).chain(new_hyps) {
-            let sig = Self::signature(&hyp, &self.frames);
-            match map.get(&sig) {
-                Some(&slot) if hyp.cost < hyps[slot].cost => {
-                    hyps[slot] = hyp;
-                }
-                None if hyps.len() < BEAM_WIDTH => {
-                    map.insert(sig, hyps.len());
-                    hyps.push(hyp);
-                }
-                None => {
-                    let (slot, max_cost) = hyps
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, h)| h.cost)
-                        .map(|(i, h)| (i, h.cost))
-                        .unwrap();
-                    if hyp.cost < max_cost {
-                        // The previous slot contents are invalidated
-                        map.remove(&Self::signature(&hyps[slot], &self.frames));
-
-                        map.insert(sig, slot);
-                        hyps[slot] = hyp;
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.hyps = hyps;
-    }
-
-    pub fn best(&mut self) -> &Hyp {
-        for hyp in &mut self.hyps {
-            hyp.cost += self.frames.nodes_from(hyp.stack).count() as u32;
-            hyp.stack = None;
-        }
-        self.hyps.iter().min_by_key(|h| h.cost).expect("empty beam")
-    }
-}
-
-impl From<SingleHyp> for Beam {
-    fn from(value: SingleHyp) -> Self {
-        let hyps = vec![Hyp {
-            stack: value
-                .stack
-                .len()
-                .checked_sub(1)
-                .map(|l| Key::from_index(l).expect("delimiter stack overflow")),
-            pairs: None,
-            cost: 1,
-        }];
-        let mut nodes = ParentTree::new();
-        let mut parent = None;
-        for frame in value.stack {
-            parent = Some(nodes.push(frame, parent));
-        }
+impl<'a> Matcher<'a> {
+    pub const fn new(lexer: Lexer<'a>) -> Self {
         Self {
-            frames: nodes,
-            pairs: ParentTree::new(),
-            hyps,
-        }
-    }
-}
-
-impl fmt::Debug for Beam {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut list = f.debug_list();
-        for hyp in &self.hyps {
-            list.entry(&fmt::from_fn(|f| {
-                f.debug_struct("Hyp")
-                    .field(
-                        "stack",
-                        &fmt::from_fn(|f| {
-                            f.debug_list()
-                                .entries(self.frames.nodes_from(hyp.stack))
-                                .finish()
-                        }),
-                    )
-                    .field(
-                        "pairs",
-                        &fmt::from_fn(|f| {
-                            f.debug_list()
-                                .entries(self.pairs.nodes_from(hyp.pairs))
-                                .finish()
-                        }),
-                    )
-                    .field("cost", &hyp.cost)
-                    .finish()
-            }));
-        }
-        list.finish()
-    }
-}
-
-#[derive(Debug)]
-enum SearchState {
-    Single(SingleHyp),
-    Beam(Box<Beam>),
-}
-
-#[derive(Debug)]
-pub struct SyntheticOpener {
-    pub index: Partner,
-    pub delim: Delimiter,
-    pub close: Partner,
-}
-
-#[derive(Debug)]
-pub struct Table {
-    partners: Vec<Option<Partner>>,
-    synthetic_openers: Vec<SyntheticOpener>,
-}
-
-impl Table {
-    pub const fn new() -> Self {
-        Self {
+            lexer,
+            position: 0,
+            tokens: vec![],
+            trivia: vec![],
             partners: vec![],
-            synthetic_openers: vec![],
+            stack: vec![],
+            checkpoint: 0,
+            corrections: vec![],
         }
     }
 
-    fn partner_mut(&mut self, index: Partner) -> &mut Option<Partner> {
-        &mut self.partners[index.get() as usize]
-    }
-
-    fn add_pair(&mut self, open: Opener, close: Partner, delim: Delimiter) {
-        match open {
-            Opener::Real(index) => *self.partner_mut(index) = Some(close),
-            Opener::Inserted(index) => self.synthetic_openers.push(SyntheticOpener {
-                index,
-                delim,
-                close,
-            }),
+    fn bump(&mut self) -> Option<(Token, TriviaInfo)> {
+        let position = self.position;
+        self.position += 1;
+        if position < self.tokens.len() {
+            return Some((
+                self.tokens[position],
+                self.trivia[position - self.checkpoint],
+            ));
         }
-    }
-}
-
-impl Index<Partner> for Table {
-    type Output = Option<Partner>;
-
-    fn index(&self, index: Partner) -> &Self::Output {
-        &self.partners[index.get() as usize]
-    }
-}
-
-#[derive(Debug)]
-pub struct Search {
-    state: SearchState,
-    table: Table,
-}
-
-impl Search {
-    pub const fn new() -> Self {
-        Self {
-            state: SearchState::Single(SingleHyp::new()),
-            table: Table::new(),
+        let mut result = None;
+        while self.tokens.len() <= position {
+            let (token, info) = self.lexer.bump()?;
+            self.tokens.push(token);
+            self.trivia.push(info);
+            result = Some((token, info));
+            self.partners.push(None);
         }
+        debug_assert!(self.tokens.len() == self.partners.len());
+        debug_assert!(self.trivia.len() == self.tokens.len() - self.checkpoint);
+        result
     }
 
-    fn here(&self) -> Partner {
-        Partner::new(self.table.partners.len() as u32)
-    }
-
-    pub fn step(&mut self, token: &Token, indentation: u32) {
-        let here = self.here();
-        self.table.partners.push(None);
-        if let Some(delim) = token.kind.open_delim() {
-            match &mut self.state {
-                SearchState::Single(hyp) => hyp.stack.push(Frame {
-                    delim,
-                    open: Opener::Real(here),
-                    indentation,
-                }),
-                SearchState::Beam(beam) => beam.step_open(delim, here, indentation),
+    fn eat_glued(&mut self, kinds: &[TokenKind]) -> bool {
+        let position = self.position;
+        for &kind in kinds {
+            if !self
+                .bump()
+                .is_some_and(|(tok, _)| tok.kind == kind && tok.spacing == Spacing::Joint)
+            {
+                self.position = position;
+                return false;
             }
-        } else if let Some(delim) = token.kind.close_delim() {
-            match &mut self.state {
-                SearchState::Single(hyp) => {
-                    if let Some(&frame) = hyp.stack.last() {
-                        if frame.delim == delim {
-                            hyp.stack.pop();
-                            self.table.add_pair(frame.open, here, delim);
-                        } else {
-                            // Stray closing delimiter
-                            let mut beam = Beam::from(std::mem::take(hyp));
-                            beam.step_close(delim, here, indentation);
-                            self.state = SearchState::Beam(Box::new(beam));
-                        }
+        }
+        true
+    }
+
+    fn peek_is(&mut self, kinds: &[TokenKind]) -> bool {
+        let position = self.position;
+        for &kind in kinds {
+            if !self
+                .bump()
+                .is_some_and(|(tok, _)| tok.kind == kind && tok.spacing == Spacing::Joint)
+            {
+                self.position = position;
+                return false;
+            }
+        }
+        self.position = position;
+        true
+    }
+
+    fn here(&self) -> TokenIndex {
+        TokenIndex::from_index(self.position)
+    }
+
+    fn repair_from_checkpoint(&mut self) {
+        self.position = self.checkpoint;
+        self.stack.clear();
+
+        let mut stack = vec![];
+        let mut info = vec![];
+        // Whether the last token is a leaf, closing delimiter, `>` (`fn f() -> Vec<T> {}`), or `?`
+        // (`iter.next()?`).
+        let mut can_begin_body = false;
+        while let (here, Some((token, trivia))) = (self.here(), self.bump()) {
+            let mut owner = None;
+            let kind = match token.kind {
+                Eq if self.eat_glued(&[Gt]) => BracketTokenKind::FatArrow,
+                Dot if self.eat_glued(&[Dot]) => BracketTokenKind::GroupStarter,
+                Colon if self.eat_glued(&[Colon]) => BracketTokenKind::GroupStarter,
+                Eq | Dot | Gt | Bang | Plus | Slash | Percent | Caret | Colon => {
+                    BracketTokenKind::InfixOp
+                }
+                Lt => BracketTokenKind::GroupStarter,
+                Minus | Star | And | Or => BracketTokenKind::PrefixOrInfixOp,
+                Comma => BracketTokenKind::Comma,
+                Semi => {
+                    // Exit any malformed header frames, such as in the following code:
+                    // if cond;
+                    // { f(); } // this doesn't count as the if body
+                    while matches!(stack.last(), Some(Frame::Header { .. })) {
+                        stack.pop();
+                    }
+                    BracketTokenKind::Semi
+                }
+                Pound => BracketTokenKind::Pound,
+                Question => BracketTokenKind::PostfixOp,
+                OpenParen => BracketTokenKind::OpenParen,
+                CloseParen => BracketTokenKind::CloseParen,
+                OpenBrace => {
+                    if can_begin_body && let Some(&Frame::Header { body_owner }) = stack.last() {
+                        stack.pop();
+                        owner = Some(body_owner);
                     } else {
-                        let mut beam = Beam::from(std::mem::take(hyp));
-                        beam.step_close(delim, here, indentation);
-                        self.state = SearchState::Beam(Box::new(beam));
+                        owner = Some(DelimOwner::Statements);
                     }
-                    // TODO: retroactively insert an opener, for example:
-                    // fn main() <- track indentation increase without opening delimiter
-                    //     println!("Hello, World!");
-                    // }
+                    BracketTokenKind::OpenBrace
                 }
-                SearchState::Beam(beam) => {
-                    beam.step_close(delim, here, indentation);
-                    if beam.hyps.len() == 1 {
-                        let hyp = &beam.hyps[0];
-                        let mut single = SingleHyp::new();
-                        single.stack = beam.frames.nodes_from(hyp.stack).copied().collect();
-                        for pair in beam.pairs.nodes_from(hyp.pairs) {
-                            self.table.add_pair(pair.open, pair.close, pair.delim);
+                CloseBrace => BracketTokenKind::CloseBrace,
+                OpenBracket => BracketTokenKind::OpenBracket,
+                CloseBracket => BracketTokenKind::CloseBracket,
+                Literal(_)
+                | Ident(_, IdentKind::Raw)
+                | Ident(kw::True | kw::False | kw::SelfLower, _)
+                | Label(_, _) => BracketTokenKind::Leaf,
+                Ident(sym, _) => {
+                    if kw::STRICT.contains(&sym) {
+                        // TODO: detect struct literals and macros
+                        if let Some(body_owner) = match sym {
+                            kw::Fn | kw::If => Some(DelimOwner::Statements),
+                            kw::Else if !self.peek_is(&[Ident(kw::If, IdentKind::Normal)]) => {
+                                Some(DelimOwner::Statements)
+                            }
+                            kw::Match => Some(DelimOwner::Match),
+                            kw::Async
+                                if self
+                                    .peek_is(&[Ident(kw::Move, IdentKind::Normal), OpenBrace]) =>
+                            {
+                                Some(DelimOwner::Statements)
+                            }
+                            kw::Async | kw::Const | kw::Unsafe if self.peek_is(&[OpenBrace]) => {
+                                Some(DelimOwner::Statements)
+                            }
+                            _ => None,
+                        } {
+                            stack.push(Frame::Header { body_owner });
                         }
-                        self.state = SearchState::Single(single);
+                        BracketTokenKind::Keyword(Keyword::try_from(sym.index() as u8).unwrap())
+                    } else {
+                        BracketTokenKind::Leaf
+                    }
+                }
+                DocComment(_, AttrStyle::Outer, _) => BracketTokenKind::OuterMeta,
+                DocComment(_, AttrStyle::Inner, _) => BracketTokenKind::InnerMeta,
+                _ => BracketTokenKind::Other,
+            };
+            can_begin_body = matches!(kind, BracketTokenKind::Leaf | BracketTokenKind::Keyword(_))
+                || matches!(token.kind, Gt | Question);
+            info.push(RepairInfo { kind, owner });
+
+            if let Some(open) = token.kind.open_delim() {
+                stack.push(Frame::Delim {
+                    open: here,
+                    delim: open,
+                });
+            } else if trivia.first_on_line && trivia.indent == Some(NonMaxU32::ZERO) {
+                break;
+            }
+            if let Some(close) = token.kind.close_delim() {
+                can_begin_body = true;
+
+                for (i, &frame) in stack.iter().enumerate().rev() {
+                    if let Frame::Delim { open, delim } = frame
+                        && delim == close
+                    {
+                        self.partners[open.index()] = Some(here);
+                        self.partners[here.index()] = Some(open);
+                        self.stack.truncate(i);
+                        break;
                     }
                 }
             }
         }
+        // TODO: repair delimiters
     }
 
-    pub fn finish(mut self) -> Table {
-        if let SearchState::Beam(mut beam) = self.state {
-            let key = beam.best().pairs;
-            for pair in beam.pairs.nodes_from(key) {
-                self.table.add_pair(pair.open, pair.close, pair.delim);
+    pub fn match_partners(mut self) -> MatchedTokens {
+        // Whether a top-level `{` or `;` is expected
+        let mut pending_body = false;
+        // Whether a `}` or `;` was just encountered
+        let mut can_create_checkpoint = true;
+        while let (here, Some((token, trivia))) = (self.here(), self.bump()) {
+            if self.stack.is_empty() {
+                match token.kind {
+                    Ident(sym, IdentKind::Normal) if sym.is_item_introducer() => {
+                        if can_create_checkpoint
+                            && trivia.first_on_line
+                            && trivia.indent == Some(NonMaxU32::ZERO)
+                        {
+                            self.checkpoint = here.index();
+                            self.trivia = vec![];
+                        }
+                        pending_body = true;
+                    }
+                    Ident(kw::Let | kw::Return | kw::Break | kw::Continue, IdentKind::Normal)
+                        if pending_body =>
+                    {
+                        self.repair_from_checkpoint();
+                    }
+                    Semi | OpenBrace => pending_body = false,
+                    _ => {}
+                }
+            }
+            can_create_checkpoint = matches!(token.kind, CloseBrace | Semi);
+            if let Some(open) = token.kind.open_delim() {
+                self.stack.push((here, open));
+            } else if let Some(close) = token.kind.close_delim() {
+                if let Some(&(open_index, open)) = self.stack.last()
+                    && open == close
+                {
+                    self.stack.pop();
+                    self.partners[open_index.index()] = Some(here);
+                    self.partners[here.index()] = Some(open_index);
+                } else {
+                    self.repair_from_checkpoint();
+                }
             }
         }
-        self.table
-    }
-}
-
-impl Default for Search {
-    fn default() -> Self {
-        Self::new()
+        if !self.stack.is_empty() {
+            self.repair_from_checkpoint();
+        }
+        MatchedTokens {
+            tokens: self.tokens,
+            partners: self.partners,
+            corrections: self.corrections,
+        }
     }
 }

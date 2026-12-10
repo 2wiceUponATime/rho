@@ -76,7 +76,8 @@ pub enum TokenKind {
         suffix_start: u32,
     },
     Label {
-        /// False for labels that start with a char satisfying `is_id_continue` but not `is_id_start`.
+        /// False for labels that start with a char satisfying `is_id_continue` but not
+        /// `is_id_start`.
         valid_start: bool,
     },
 

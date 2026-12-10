@@ -2,6 +2,7 @@
 
 // Derived from `rustc_ast::token`
 
+use derive_more::Constructor;
 use rho_debug::DebugWith;
 use rho_interner::Symbol;
 use rho_span::Span;
@@ -20,7 +21,9 @@ pub enum CommentKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
 pub enum AttrStyle {
+    /// #[meta]
     Outer,
+    /// #![meta]
     Inner,
 }
 
@@ -31,20 +34,8 @@ pub enum TokenKind {
     Eq,
     /// `<`
     Lt,
-    /// `<=`
-    Le,
-    /// `==`
-    EqEq,
-    /// `!=`
-    Ne,
-    /// `>=`
-    Ge,
     /// `>`
     Gt,
-    /// `&&`
-    AndAnd,
-    /// `||`
-    OrOr,
     /// `!`
     Bang,
     /// `~`
@@ -65,56 +56,18 @@ pub enum TokenKind {
     And,
     /// `|`
     Or,
-    /// `<<`
-    Shl,
-    /// `>>`
-    Shr,
-    /// `+=`
-    PlusEq,
-    /// `-=`
-    MinusEq,
-    /// `*=`
-    StarEq,
-    /// `/=`
-    SlashEq,
-    /// `%=`
-    PercentEq,
-    /// `^=`
-    CaretEq,
-    /// `&=`
-    AndEq,
-    /// `|=`
-    OrEq,
-    /// `<<=`
-    ShlEq,
-    /// `>>=`
-    ShrEq,
 
     /* Structural symbols */
     /// `@`
     At,
     /// `.`
     Dot,
-    /// `..`
-    DotDot,
-    /// `...`
-    DotDotDot,
-    /// `..=`
-    DotDotEq,
     /// `,`
     Comma,
     /// `;`
     Semi,
     /// `:`
     Colon,
-    /// `::`
-    PathSep,
-    /// `->`
-    RArrow,
-    /// `<-`
-    LArrow,
-    /// `=>`
-    FatArrow,
     /// `#`
     Pound,
     /// `$`
@@ -218,14 +171,17 @@ pub struct Lit {
     pub suffix: Option<Symbol>,
 }
 
-#[derive(Debug, DebugWith)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Constructor, DebugWith)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
+    pub spacing: Spacing,
 }
 
-impl Token {
-    pub fn new(kind: TokenKind, span: Span) -> Self {
-        Self { kind, span }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
+pub enum Spacing {
+    /// There is no whitespace between this token and the previous token.
+    Joint,
+    /// There no whitespace between this token and the previous token.
+    Alone,
 }

@@ -2,24 +2,10 @@ use std::range::Range;
 
 use crate::Symbol;
 
-pub type KwBits = u64;
-
-const _: () = {
-    assert!(
-        KwBits::BITS >= COUNT,
-        "KwBits is too small to store all keywords"
-    );
-    assert!(
-        KwBits::BITS < COUNT * 2 || KwBits::BITS == 8,
-        "KwBits could be a narrower integer"
-    );
-};
-
 const fn range_from_slice(items: &[Symbol]) -> Range<Symbol> {
-    assert!(items.len() > 0, "empty symbol range");
     Range {
-        start: items[0],
-        end: items[items.len() - 1],
+        start: *items.first().expect("empty symbol range"),
+        end: *items.last().unwrap(),
     }
 }
 
@@ -30,7 +16,15 @@ macro_rules! keywords {
             $($name:ident => $kw:tt),+ $(,)?
         })*
     ) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::TryFrom)]
+        #[try_from(repr)]
+        #[repr(u8)]
+        pub enum Keyword {
+            $($($name),*),*
+        }
+
         keywords!(@kws 0; $($($name)+)*);
+
         $(pub const $group: Range<Symbol> = range_from_slice(&[$($name,)+]);)*
         pub const KEYWORDS: &[&'static str] = &[$($(keywords!(@kw $kw),)+)*];
         pub const SYMBOLS: &[Symbol] = &[$($($name,)+)*];

@@ -81,9 +81,10 @@ mod macros {
                             let name = field.ident.as_ref().expect("named field has ident");
                             let name_str = name.unraw().to_string();
                             tys.add(field.ty, &rho_debug);
-                            fmt_body.extend(
-                                quote!(.field(#name_str, &#rho_debug::DebugWith::debug(&self.#name, ctx))),
-                            );
+                            fmt_body.extend(quote!(.field(
+                                #name_str,
+                                &#rho_debug::DebugWith::debug(&self.#name, ctx),
+                            )));
                         }
                         fmt_body.extend(quote!(.finish()));
                     }
@@ -119,7 +120,10 @@ mod macros {
                                         names.push_mut(field.ident.expect("named field has ident"));
                                     let ident_str = ident.unraw().to_string();
                                     tys.add(field.ty, &rho_debug);
-                                    quote!(.field(#ident_str, &#rho_debug::DebugWith::debug(#ident, ctx)))
+                                    quote!(.field(
+                                        #ident_str,
+                                        &#rho_debug::DebugWith::debug(#ident, ctx),
+                                    ))
                                 })
                                 .collect();
                             match_arms.extend(quote! {
@@ -176,8 +180,15 @@ mod macros {
             .unwrap_or_else(|| quote!(where #(#predicates),*));
         let impl_generics = generic_impl_params(generics.clone()).params;
         Ok(quote! {
-            impl<__Ctx: ?Sized, #impl_generics> #rho_debug::DebugWith<__Ctx> for #ident #ty_generics #where_clause {
-                fn fmt(&self, ctx: &__Ctx, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            impl<
+                __Ctx: ?Sized,
+                #impl_generics
+            > #rho_debug::DebugWith<__Ctx> for #ident #ty_generics #where_clause {
+                fn fmt(
+                    &self,
+                    ctx: &__Ctx,
+                    f: &mut ::std::fmt::Formatter<'_>,
+                ) -> ::std::fmt::Result {
                     #fmt_body
                 }
             }

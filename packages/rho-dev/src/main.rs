@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use rho_debug::{DebugWith, Has};
 use rho_errors::create_report;
 use rho_interner::Interner;
-use rho_parse::lexer::Lexer;
+use rho_parse::{delims::Matcher, lexer::Lexer};
 use rho_session::parse::ParseSess;
 use rho_span::source_map::{SourceLocation, SourceMap};
 
@@ -70,21 +70,14 @@ fn main() {
                 });
             let mut source_map = psess.source_map.borrow_mut();
             let file = source_map.add_file(src, location);
-            let mut lexer = Lexer::new(&file.src, &psess, file.start);
-            let tokens = lexer.by_ref().collect::<Vec<_>>();
-            lexer.finish();
-            for (token, preceded_by_whitespace) in tokens {
-                if preceded_by_whitespace {
-                    println!("Whitespace");
-                }
-                println!(
-                    "{:#?}",
-                    token.debug(&DebugCtx {
-                        source_map: &source_map,
-                        interner: &psess.interner.borrow(),
-                    })
-                )
-            }
+            let tokens = Matcher::new(Lexer::new(&file.src, &psess, file.start)).match_partners();
+            println!(
+                "{:#?}",
+                tokens.debug(&DebugCtx {
+                    source_map: &source_map,
+                    interner: &psess.interner.borrow(),
+                })
+            );
             let mut diagnostics = psess.diagnostics.borrow_mut();
             diagnostics.sort();
             let mut groups = vec![];
