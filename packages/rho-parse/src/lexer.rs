@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: The Rust Project Developers (see https://thanks.rust-lang.org)
 
-use derive_more::Constructor;
+use std::ops::Range;
+
 use nonmax::NonMaxU32;
 use rho_ast::token::{AttrStyle, CommentKind, IdentKind, Lit, LitKind, Spacing, Token, TokenKind};
+use rho_cursor::Cursor;
 use rho_data_structures::bool_ext::BoolExt;
 use rho_interner::Symbol;
-use rho_lexer::{DocStyle, LiteralKind};
+use rho_lexer::{Base, DocStyle, LiteralKind};
+use rho_macros::Constructor;
 use rho_session::parse::{Diagnostic, IntoDiagnostic, Level, ParseSess};
 use rho_span::{BytePos, Span};
 use rustc_literal_escaper::{EscapeError, Mode, check_for_errors};
@@ -190,6 +193,28 @@ impl IntoDiagnostic for UnexpectedCharacters {
                 }
                 .to_owned(),
             )
+            .notes(vec![])
+            .build()
+    }
+}
+
+#[derive(Constructor)]
+struct InvalidDigits {
+    plural: bool,
+    base: Base,
+    span: Span,
+}
+
+impl IntoDiagnostic for InvalidDigits {
+    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
+        Diagnostic::builder()
+            .level(Level::Error)
+            .span(self.span)
+            .message(format!(
+                "invalid digit{} in {} literal",
+                self.plural.then_or_default("s"),
+                self.base.describe(),
+            ))
             .notes(vec![])
             .build()
     }
@@ -396,16 +421,17 @@ impl<'a> Lexer<'a> {
         // TODO: number validation
         match kind {
             LiteralKind::Int { base } => {
+                self.validate_number(base, start, end);
                 (LitKind::Integer, self.intern(self.str_from_to(start, end)))
             }
             LiteralKind::Float { base } => {
+                self.validate_number(base, start, end);
                 (LitKind::Float, self.intern(self.str_from_to(start, end)))
             }
             LiteralKind::Char { terminated } => self.cook_quoted(
                 LitKind::Char,
                 Mode::Char,
-                start,
-                end,
+                start..end,
                 terminated,
                 1,
                 terminated.into(),
@@ -413,8 +439,7 @@ impl<'a> Lexer<'a> {
             LiteralKind::Byte { terminated } => self.cook_quoted(
                 LitKind::Byte,
                 Mode::Byte,
-                start,
-                end,
+                start..end,
                 terminated,
                 2,
                 terminated.into(),
@@ -422,8 +447,7 @@ impl<'a> Lexer<'a> {
             LiteralKind::Str { terminated } => self.cook_quoted(
                 LitKind::Str,
                 Mode::Str,
-                start,
-                end,
+                start..end,
                 terminated,
                 1,
                 terminated.into(),
@@ -431,8 +455,7 @@ impl<'a> Lexer<'a> {
             LiteralKind::ByteStr { terminated } => self.cook_quoted(
                 LitKind::ByteStr,
                 Mode::ByteStr,
-                start,
-                end,
+                start..end,
                 terminated,
                 2,
                 terminated.into(),
@@ -440,8 +463,7 @@ impl<'a> Lexer<'a> {
             LiteralKind::CStr { terminated } => self.cook_quoted(
                 LitKind::CStr,
                 Mode::CStr,
-                start,
-                end,
+                start..end,
                 terminated,
                 2,
                 terminated.into(),
@@ -454,8 +476,7 @@ impl<'a> Lexer<'a> {
                     self.cook_quoted(
                         LitKind::ByteStrRaw(n),
                         Mode::RawByteStr,
-                        start,
-                        end,
+                        start..end,
                         terminated,
                         2 + n as u32,
                         terminated.then_or_default(1 + n as u32),
@@ -473,8 +494,7 @@ impl<'a> Lexer<'a> {
                     self.cook_quoted(
                         LitKind::ByteStrRaw(n),
                         Mode::RawByteStr,
-                        start,
-                        end,
+                        start..end,
                         terminated,
                         3 + n as u32,
                         terminated.then_or_default(1 + n as u32),
@@ -492,8 +512,7 @@ impl<'a> Lexer<'a> {
                     self.cook_quoted(
                         LitKind::CStrRaw(n),
                         Mode::RawCStr,
-                        start,
-                        end,
+                        start..end,
                         terminated,
                         3 + n as u32,
                         terminated.then_or_default(1 + n as u32),
@@ -506,23 +525,39 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    fn validate_number(&self, base: Base, start: BytePos, end: BytePos) {
+        let digits_start = start + base.prefix_len();
+        let mut digits = Cursor::new(self.str_from_to(digits_start, end).chars());
+        while let Some(c) = digits.bump() {
+            if c != '.' && !base.is_valid_digit(c) {
+                let start = digits_start + (digits.position() - c.len_utf8()) as u32;
+                let plural = digits.eat_while(|c| c != '.' && !base.is_valid_digit(c)) != 0;
+                let end = digits_start + digits.position() as u32;
+                self.psess
+                    .emit(InvalidDigits::new(plural, base, Span::new(start, end)));
+                break;
+            }
+        }
+    }
+
     fn cook_quoted(
         &self,
         kind: LitKind,
         mode: Mode,
-        start: BytePos,
-        end: BytePos,
+        range: Range<BytePos>,
         terminated: bool,
         prefix_len: u32,
         suffix_len: u32,
     ) -> (LitKind, Symbol) {
         if !terminated {
-            self.psess
-                .emit(Unterminated::literal(kind, Span::new(start, end)));
+            self.psess.emit(Unterminated::literal(
+                kind,
+                Span::new(range.start, range.end),
+            ));
         }
 
-        let content_start = start + prefix_len;
-        let content_end = end - suffix_len;
+        let content_start = range.start + prefix_len;
+        let content_end = range.end - suffix_len;
         let lit_content = self.str_from_to(content_start, content_end);
         check_for_errors(lit_content, mode, |range, err| {
             let span = Span::new(

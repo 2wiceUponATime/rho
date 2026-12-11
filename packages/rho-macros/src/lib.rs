@@ -1,23 +1,29 @@
 use proc_macro::TokenStream;
+use proc_macro2::TokenStream as TokenStream2;
+
+fn wrapper(
+    input: TokenStream,
+    inner: impl Fn(TokenStream2) -> syn::Result<TokenStream2>,
+) -> TokenStream {
+    inner(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
 
 #[proc_macro_derive(DebugWith)]
 pub fn derive_debug_with(input: TokenStream) -> TokenStream {
-    let input: proc_macro2::TokenStream = input.into();
-    macros::derive_debug_with(input.clone())
-        .unwrap_or_else(|e| {
-            let mut tokens = e.into_compile_error();
-            tokens.extend(input);
-            tokens
-        })
-        .into()
+    wrapper(input, macros::derive_debug_with)
 }
 
 #[rust_analyzer::macro_style(braces)]
 #[proc_macro]
 pub fn impl_debug_with(input: TokenStream) -> TokenStream {
-    macros::derive_debug_with(input.into())
-        .unwrap_or_else(|e| e.into_compile_error())
-        .into()
+    derive_debug_with(input)
+}
+
+#[proc_macro_derive(Constructor)]
+pub fn derive_constructor(input: TokenStream) -> TokenStream {
+    wrapper(input, macros::derive_constructor)
 }
 
 mod macros {
@@ -27,8 +33,8 @@ mod macros {
     use proc_macro2::TokenStream;
     use quote::{format_ident, quote};
     use syn::{
-        Fields, GenericParam, Generics, Index, Item, Type, WherePredicate, ext::IdentExt,
-        parse_quote, parse2, spanned::Spanned,
+        Fields, FieldsNamed, FieldsUnnamed, GenericParam, Generics, Index, Item, ItemStruct, Type,
+        WherePredicate, ext::IdentExt, parse_quote, parse2, spanned::Spanned,
     };
 
     fn generic_impl_params(mut generics: Generics) -> Generics {
@@ -191,6 +197,48 @@ mod macros {
                 ) -> ::std::fmt::Result {
                     #fmt_body
                 }
+            }
+        })
+    }
+
+    // `derive_more::Constructor` generates `Self { field: field }`, resulting in the
+    // `clippy::redundant_field_names` lint.
+    pub fn derive_constructor(input: TokenStream) -> syn::Result<TokenStream> {
+        let item: ItemStruct = syn::parse2(input)?;
+        let name = item.ident;
+        let (impl_generics, type_generics, where_clause) = item.generics.split_for_impl();
+        let new = match item.fields {
+            Fields::Named(FieldsNamed { named, .. }) => {
+                let (names, tys): (Vec<_>, Vec<_>) =
+                    named.iter().map(|f| (&f.ident, &f.ty)).unzip();
+                quote! {
+                    pub const fn new(#(#names: #tys),*) -> Self {
+                        Self { #(#names),* }
+                    }
+                }
+            }
+            Fields::Unnamed(FieldsUnnamed { unnamed, .. }) => {
+                let (names, tys): (Vec<_>, Vec<_>) = unnamed
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| (format_ident!("field_{i}"), &f.ty))
+                    .unzip();
+                quote! {
+                    pub const fn new(#(#names: #tys),*) -> Self {
+                        Self(#(#names),*)
+                    }
+                }
+            }
+            Fields::Unit => quote! {
+                pub const fn new() -> Self {
+                    Self
+                }
+            },
+        };
+        Ok(quote! {
+            impl #impl_generics #name #type_generics #where_clause {
+                #[inline]
+                #new
             }
         })
     }

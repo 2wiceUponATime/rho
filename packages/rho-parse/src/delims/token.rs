@@ -120,8 +120,8 @@ impl BracketTokenKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DelimOwner {
-    /// The block's contents should be statements - `fn`, `if`, `impl`, `loop`, etc.
-    Statements,
+    /// The group's contents should be statements - `fn`, `if`, `impl`, `loop`, etc.
+    Block,
     Match,
     /// Struct/enum definitions and struct literals
     StructOrEnum,

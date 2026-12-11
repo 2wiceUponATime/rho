@@ -150,6 +150,34 @@ pub enum Base {
     Hexadecimal,
 }
 
+impl Base {
+    pub fn prefix_len(self) -> u32 {
+        match self {
+            Self::Decimal => 0,
+            // `0b`, `0o`, `0x`
+            _ => 2,
+        }
+    }
+
+    pub fn is_valid_digit(self, c: char) -> bool {
+        match self {
+            Base::Binary => matches!(c, '0' | '1'),
+            Base::Octal => matches!(c, '0'..='7'),
+            Base::Decimal => c.is_ascii_digit(),
+            Base::Hexadecimal => c.is_ascii_hexdigit(),
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Base::Binary => "binary",
+            Base::Octal => "octal",
+            Base::Decimal => "decimal",
+            Base::Hexadecimal => "hexadecimal",
+        }
+    }
+}
+
 fn is_id_start(c: char) -> bool {
     c == '_' || is_xid_start(c)
 }
@@ -239,12 +267,13 @@ impl<'a> Lexer<'a> {
     ) -> TokenKind {
         let is_start = |c| is_digit(&c);
         let is_continue = |c| is_digit(&c) || c == '_';
-        let is_float = false;
+        let mut is_float = false;
 
         self.cursor.eat_while(is_continue);
 
         let mut chars = self.cursor.get_ref().clone();
         if chars.next() == Some('.') && chars.next().is_some_and(is_start) {
+            is_float = true;
             *self.cursor.get_mut() = chars;
             self.cursor.eat_while(is_continue);
         }
@@ -254,6 +283,7 @@ impl<'a> Lexer<'a> {
             && let Some(c) = chars.next()
             && (is_start(c) || matches!(c, '+' | '-') && chars.next().is_some_and(is_start))
         {
+            is_float = true;
             *self.cursor.get_mut() = chars;
             self.cursor.eat_while(is_continue);
         }

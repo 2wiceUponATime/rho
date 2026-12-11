@@ -2,9 +2,9 @@
 
 // Derived from `rustc_ast::token`
 
-use derive_more::Constructor;
 use rho_debug::DebugWith;
 use rho_interner::Symbol;
+use rho_macros::Constructor;
 use rho_span::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
@@ -103,7 +103,7 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    pub fn open_delim(&self) -> Option<Delimiter> {
+    pub const fn open_delim(&self) -> Option<Delimiter> {
         match self {
             Self::OpenParen => Some(Delimiter::Parenthesis),
             Self::OpenBrace => Some(Delimiter::Brace),
@@ -112,13 +112,17 @@ impl TokenKind {
         }
     }
 
-    pub fn close_delim(&self) -> Option<Delimiter> {
+    pub const fn close_delim(&self) -> Option<Delimiter> {
         match self {
             Self::CloseParen => Some(Delimiter::Parenthesis),
             Self::CloseBrace => Some(Delimiter::Brace),
             Self::CloseBracket => Some(Delimiter::Bracket),
             _ => None,
         }
+    }
+
+    pub fn is_normal_ident_and(self, f: impl Fn(Symbol) -> bool) -> bool {
+        matches!(self, Self::Ident(sym, IdentKind::Normal) if f(sym))
     }
 }
 
@@ -182,6 +186,6 @@ pub struct Token {
 pub enum Spacing {
     /// There is no whitespace between this token and the previous token.
     Joint,
-    /// There no whitespace between this token and the previous token.
+    /// There is whitespace between this token and the previous token.
     Alone,
 }

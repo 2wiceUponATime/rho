@@ -24,41 +24,26 @@ impl Symbol {
     /// Returns true if this symbol is a keyword that can begin an item.
     #[inline]
     pub const fn is_item_introducer(self) -> bool {
-        matches!(
-            self,
-            kw::Async
-                | kw::Const
-                | kw::Enum
-                | kw::Extern
-                | kw::Fn
-                | kw::Impl
-                | kw::Mod
-                | kw::Pub
-                | kw::Static
-                | kw::Struct
-                | kw::Trait
-                | kw::Type
-                | kw::Unsafe
-                | kw::Use
-        )
+        self.is_qualifier()
+            || matches!(
+                self,
+                kw::Enum
+                    | kw::Fn
+                    | kw::Impl
+                    | kw::Mod
+                    | kw::Static
+                    | kw::Struct
+                    | kw::Trait
+                    | kw::Type
+                    | kw::Use
+            )
     }
 
-    pub const fn is_statement_introducer(self) -> bool {
+    #[inline]
+    pub const fn is_qualifier(self) -> bool {
         matches!(
             self,
-            kw::Enum
-                | kw::Fn
-                | kw::Impl
-                | kw::Let
-                | kw::Mod
-                | kw::Pub
-                | kw::Return
-                | kw::Static
-                | kw::Struct
-                | kw::Trait
-                | kw::Type
-                | kw::Unsafe
-                | kw::Use
+            kw::Pub | kw::Async | kw::Unsafe | kw::Const | kw::Extern
         )
     }
 }

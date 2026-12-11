@@ -16,7 +16,7 @@ SPDX-License-Identifier = "CC0-1.0"
 path = ["packages/rho-parse/src/delims.rs", "packages/rho-parse/src/delims/**"]
 precedence = "override"
 SPDX-FileCopyrightText = [
-    "2026 Gabe Schrock",
     "Carbon Language project authors",
+    "2026 Gabe Schrock",
 ]
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
