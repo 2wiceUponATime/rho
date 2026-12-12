@@ -87,14 +87,14 @@ pub enum TokenKind {
     /// `]`
     CloseBracket,
 
-    /* Literals */
+    /// Literal token
     Literal(Lit),
 
-    /// Identifier token.
+    /// Identifier token (`foo`, `r#foo`, `fn`)
     Ident(Symbol, IdentKind),
 
-    /// Label identifier token.
-    Label(Symbol, IdentKind),
+    /// Lifetime or label token (`'a`)
+    Lifetime(Symbol, IdentKind),
 
     /// A doc comment token.
     /// `Symbol` is the doc comment's data excluding its "quotes" (`///`, `/**`, etc)

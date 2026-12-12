@@ -1,14 +1,16 @@
+use easy_ext::ext;
+
 mod private {
     pub trait Sealed {}
+    impl Sealed for bool {}
 }
 
-pub trait BoolExt: private::Sealed {
-    fn then_or_default<T: Default>(self, value: T) -> T;
-}
-
-impl private::Sealed for bool {}
-impl BoolExt for bool {
-    fn then_or_default<T: Default>(self, t: T) -> T {
+#[ext(BoolExt)]
+pub impl bool
+where
+    Self: private::Sealed,
+{
+    fn then_some_or_default<T: Default>(self, t: T) -> T {
         if self { t } else { T::default() }
     }
 }

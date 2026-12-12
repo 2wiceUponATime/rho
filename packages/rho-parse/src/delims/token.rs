@@ -53,7 +53,7 @@ pub enum BracketTokenKind {
     /// `#`
     Pound,
 
-    /// Non-keyword identifiers, literals, and labels. Two leaf nodes cannot be adjacent.
+    /// Non-keyword identifiers, literals, and lifetimes. Two leaf nodes cannot be adjacent.
     Leaf,
 
     /// Only legal inside a `match` block

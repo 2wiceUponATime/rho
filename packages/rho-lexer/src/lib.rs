@@ -75,8 +75,8 @@ pub enum TokenKind {
         /// Relative to token start
         suffix_start: u32,
     },
-    Label {
-        /// False for labels that start with a char satisfying `is_id_continue` but not
+    Lifetime {
+        /// False for lifetimes that start with a char satisfying `is_id_continue` but not
         /// `is_id_start`.
         valid_start: bool,
     },
@@ -611,7 +611,7 @@ impl<'a> Lexer<'a> {
                             suffix_start: self.suffix(true, start),
                         };
                     }
-                    return TokenKind::Label { valid_start };
+                    return TokenKind::Lifetime { valid_start };
                 }
                 let (terminated, suffix_start) = self.char(start);
                 TokenKind::Literal {

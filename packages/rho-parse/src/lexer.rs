@@ -30,6 +30,8 @@ pub struct Lexer<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct TriviaInfo {
     pub first_on_line: bool,
+    /// Number of bytes of whitespace directly before this token
+    pub leading_whitespace: u32,
     /// None if the line started inside a block comment
     pub indent: Option<NonMaxU32>,
 }
@@ -96,17 +98,17 @@ impl IntoDiagnostic for EscapeDiag {
 }
 
 #[derive(Constructor)]
-struct InvalidLabel {
+struct InvalidLifetime {
     span: Span,
 }
 
-impl IntoDiagnostic for InvalidLabel {
+impl IntoDiagnostic for InvalidLifetime {
     fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
         Diagnostic::builder()
             .level(Level::Error)
             .span(self.span)
-            .message("invalid label".to_owned())
-            .notes(vec!["labels must be identifiers like `foo`".to_owned()])
+            .message("invalid lifetime or label".to_owned())
+            .notes(vec!["lifetimes must be identifiers like `foo`".to_owned()])
             .build()
     }
 }
@@ -212,7 +214,7 @@ impl IntoDiagnostic for InvalidDigits {
             .span(self.span)
             .message(format!(
                 "invalid digit{} in {} literal",
-                self.plural.then_or_default("s"),
+                self.plural.then_some_or_default("s"),
                 self.base.describe(),
             ))
             .notes(vec![])
@@ -262,6 +264,7 @@ impl<'a> Lexer<'a> {
     pub fn bump(&mut self) -> Option<(Token, TriviaInfo)> {
         let mut spacing = Spacing::Joint;
         let mut first_on_line = false;
+        let mut leading_whitespace = 0;
         loop {
             let token = self.lexer.next()?;
             let start = self.pos;
@@ -273,6 +276,7 @@ impl<'a> Lexer<'a> {
                         token.len > 1,
                         self.span_from(start),
                     ));
+                    leading_whitespace = 0;
                     continue;
                 }
                 rho_lexer::TokenKind::Semi => TokenKind::Semi,
@@ -319,19 +323,22 @@ impl<'a> Lexer<'a> {
                         suffix,
                     })
                 }
-                rho_lexer::TokenKind::Label { valid_start } => {
+                rho_lexer::TokenKind::Lifetime { valid_start } => {
                     if !valid_start {
                         self.psess
-                            .emit(InvalidLabel::new(self.span_from(start + 1)));
+                            .emit(InvalidLifetime::new(self.span_from(start + 1)));
                     }
                     let lifetime_name = self.intern_nfc(self.str_from(start + 1));
-                    TokenKind::Label(lifetime_name, IdentKind::Normal)
+                    TokenKind::Lifetime(lifetime_name, IdentKind::Normal)
                 }
                 rho_lexer::TokenKind::Whitespace => {
                     let src = self.str_from(start);
                     if let Some(newline) = memchr::memrchr(b'\n', src.as_bytes()) {
                         first_on_line = true;
-                        self.indent = Some((src.len() - newline - 1) as u32);
+                        leading_whitespace = (src.len() - newline - 1) as u32;
+                        self.indent = Some(leading_whitespace);
+                    } else {
+                        leading_whitespace = self.pos - start;
                     }
                     spacing = Spacing::Alone;
                     continue;
@@ -339,6 +346,7 @@ impl<'a> Lexer<'a> {
                 rho_lexer::TokenKind::LineComment { doc_style } => {
                     let Some(doc_style) = doc_style else {
                         spacing = Spacing::Alone;
+                        leading_whitespace = 0;
                         continue;
                     };
 
@@ -373,12 +381,13 @@ impl<'a> Lexer<'a> {
                             self.indent = None;
                         }
                         spacing = Spacing::Alone;
+                        leading_whitespace = 0;
                         continue;
                     };
 
                     // Skip the leading `/**` or `/*!`
                     let content_start = start + 3;
-                    let content_end = self.pos - terminated.then_or_default(2);
+                    let content_end = self.pos - terminated.then_some_or_default(2);
 
                     self.cook_doc_comment(
                         self.str_from_to(content_start, content_end),
@@ -392,6 +401,7 @@ impl<'a> Lexer<'a> {
                 token,
                 TriviaInfo {
                     first_on_line,
+                    leading_whitespace,
                     indent: self.indent.and_then(NonMaxU32::new),
                 },
             ));
@@ -479,7 +489,7 @@ impl<'a> Lexer<'a> {
                         start..end,
                         terminated,
                         2 + n as u32,
-                        terminated.then_or_default(1 + n as u32),
+                        terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
                     self.psess.emit(TooManyHashes(self.span_from(start)));
@@ -497,7 +507,7 @@ impl<'a> Lexer<'a> {
                         start..end,
                         terminated,
                         3 + n as u32,
-                        terminated.then_or_default(1 + n as u32),
+                        terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
                     self.psess.emit(TooManyHashes(self.span_from(start)));
@@ -515,7 +525,7 @@ impl<'a> Lexer<'a> {
                         start..end,
                         terminated,
                         3 + n as u32,
-                        terminated.then_or_default(1 + n as u32),
+                        terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
                     self.psess.emit(TooManyHashes(self.span_from(start)));

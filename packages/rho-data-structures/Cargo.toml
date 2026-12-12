@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 derive-where = "1.7.0"
+easy-ext = "1.0.3"
 nonmax = "0.5.5"
