@@ -34,7 +34,7 @@ auto_bitflags! {
         const PREV_VALUE_LIKE;
         /// The previous token is prefixed by whitespace.
         const PREV_HAS_LEADING_SPACE;
-        /// `as`, `->`, `:`, `where`.
+        /// `as`, `->`, `:`, `::<`, `where`
         const PREV_INTRODUCES_TYPE;
         /// `.`
         const PREV_IS_DOT;
@@ -113,6 +113,7 @@ auto_bitflags! {
 
 impl CueSet {
     #[inline]
+    #[must_use]
     pub const fn when(self, cond: bool) -> Self {
         if cond { self } else { Self::empty() }
     }

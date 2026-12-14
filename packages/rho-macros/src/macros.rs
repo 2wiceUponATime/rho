@@ -202,7 +202,7 @@ fn base_name(ty: &Type) -> Option<String> {
         Type::Group(TypeGroup { elem, .. })
         | Type::Paren(TypeParen { elem, .. })
         | Type::Ptr(TypePtr { elem, .. })
-        | Type::Reference(TypeReference { elem, .. }) => base_name(&elem),
+        | Type::Reference(TypeReference { elem, .. }) => base_name(elem),
         Type::Path(p) => Some(
             p.path
                 .segments

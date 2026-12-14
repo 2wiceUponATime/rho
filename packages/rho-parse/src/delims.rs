@@ -13,7 +13,7 @@ use crate::{
 
 mod cue;
 mod repair;
-pub mod token;
+mod token;
 
 #[derive(Clone, Copy, Debug, DebugWith)]
 pub enum DiagnosticKind {
@@ -96,30 +96,27 @@ impl<'a> Matcher<'a> {
         result
     }
 
-    fn eat_glued(&mut self, kinds: &[TokenKind]) -> bool {
+    fn eat_glued(&mut self, kind: TokenKind) -> bool {
         let position = self.position;
-        for &kind in kinds {
-            if !self
-                .bump()
-                .is_some_and(|(tok, _)| tok.kind == kind && tok.spacing == Spacing::Joint)
-            {
-                self.position = position;
-                return false;
-            }
+        if self
+            .bump()
+            .is_some_and(|(tok, _)| tok.kind == kind && tok.spacing == Spacing::Joint)
+        {
+            true
+        } else {
+            self.position = position;
+            false
         }
-        true
     }
 
-    fn peek_is(&mut self, kinds: &[TokenKind]) -> bool {
+    fn eat(&mut self, kind: TokenKind) -> bool {
         let position = self.position;
-        for &kind in kinds {
-            if !self.bump().is_some_and(|(tok, _)| tok.kind == kind) {
-                self.position = position;
-                return false;
-            }
+        if self.bump().is_some_and(|(tok, _)| tok.kind == kind) {
+            true
+        } else {
+            self.position = position;
+            false
         }
-        self.position = position;
-        true
     }
 
     fn here(&self) -> TokenIndex {

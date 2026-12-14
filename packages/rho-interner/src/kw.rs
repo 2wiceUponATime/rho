@@ -95,3 +95,62 @@ keywords! {
         Union => union,
     }
 }
+
+#[rust_analyzer::macro_style(braces)]
+macro_rules! impl_kw {
+    ($(
+        $(#[$m:meta])*
+        $vis:vis $($sig:ident)+ ($($args:tt)*) $(-> $ret:ty)? {
+            $($body:tt)*
+        }
+    )*) => {
+        impl Symbol {
+            $(
+                $(#[$m])*
+                $vis $($sig)+ ($($args)*) $(-> $ret)? {
+                    use self as kw;
+                    $($body)*
+                }
+            )*
+        }
+
+        impl Keyword {
+            $(
+                $(#[$m])*
+                $vis $($sig)+ ($($args)*) $(-> $ret)? {
+                    use Keyword as kw;
+                    $($body)*
+                }
+            )*
+        }
+    };
+}
+
+impl_kw! {
+    /// Returns true for a keyword that can begin an item.
+    #[inline]
+    pub const fn is_item_introducer(self) -> bool {
+        self.is_qualifier()
+            || matches!(
+                self,
+                kw::Enum
+                    | kw::Fn
+                    | kw::Impl
+                    | kw::Mod
+                    | kw::Static
+                    | kw::Struct
+                    | kw::Trait
+                    | kw::Type
+                    | kw::Use
+            )
+    }
+
+    /// Returns true for `async`, `const`, `extern`, `pub`, and `unsafe`.
+    #[inline]
+    pub const fn is_qualifier(self) -> bool {
+        matches!(
+            self,
+            kw::Async | kw::Const | kw::Extern | kw::Pub | kw::Unsafe
+        )
+    }
+}

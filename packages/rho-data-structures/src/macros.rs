@@ -30,3 +30,11 @@ macro_rules! auto_bitflags {
         } $($rest)*);
     };
 }
+
+#[macro_export]
+macro_rules! assert_size {
+    ($t:ty, $size:expr) => {
+        #[cfg(target_pointer_width = "64")]
+        const _: [(); $size] = [(); ::std::mem::size_of::<$t>()];
+    };
+}

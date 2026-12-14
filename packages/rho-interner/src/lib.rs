@@ -20,32 +20,6 @@ impl Symbol {
     pub const fn index(self) -> u32 {
         self.0.get()
     }
-
-    /// Returns true if this symbol is a keyword that can begin an item.
-    #[inline]
-    pub const fn is_item_introducer(self) -> bool {
-        self.is_qualifier()
-            || matches!(
-                self,
-                kw::Enum
-                    | kw::Fn
-                    | kw::Impl
-                    | kw::Mod
-                    | kw::Static
-                    | kw::Struct
-                    | kw::Trait
-                    | kw::Type
-                    | kw::Use
-            )
-    }
-
-    #[inline]
-    pub const fn is_qualifier(self) -> bool {
-        matches!(
-            self,
-            kw::Async | kw::Const | kw::Extern | kw::Pub | kw::Unsafe
-        )
-    }
 }
 
 impl<T: Has<Interner> + ?Sized> DebugWith<T> for Symbol {

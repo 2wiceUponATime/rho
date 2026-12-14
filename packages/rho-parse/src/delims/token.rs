@@ -1,7 +1,10 @@
 use nonmax::NonMaxU32;
 use rho_ast::token::Delimiter;
+use rho_data_structures::Constructor;
 use rho_debug::ignore_ctx;
 use rho_interner::kw::Keyword;
+
+use crate::delims::cue::CueSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TokenIndex(NonMaxU32);
@@ -30,7 +33,7 @@ impl TokenIndex {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BracketTokenKind {
+pub enum RepairTokenKind {
     /// `(`
     OpenParen,
     /// `)`
@@ -81,7 +84,16 @@ pub enum BracketTokenKind {
     Other,
 }
 
-impl BracketTokenKind {
+#[derive(Clone, Copy, Debug, Constructor)]
+pub struct RepairToken {
+    pub kind: RepairTokenKind,
+    pub cues: CueSet,
+    /// The index of this token, or the last token within a compound token.
+    pub end: TokenIndex,
+}
+
+impl RepairTokenKind {
+    #[must_use]
     pub const fn open_delim(self) -> Option<Delimiter> {
         match self {
             Self::OpenParen => Some(Delimiter::Parenthesis),
@@ -91,6 +103,7 @@ impl BracketTokenKind {
         }
     }
 
+    #[must_use]
     pub const fn close_delim(self) -> Option<Delimiter> {
         match self {
             Self::CloseParen => Some(Delimiter::Parenthesis),
@@ -98,23 +111,6 @@ impl BracketTokenKind {
             Self::CloseBrace => Some(Delimiter::Brace),
             _ => None,
         }
-    }
-
-    pub const fn matches_closer(self, closer: Self) -> bool {
-        matches!(
-            (self, closer),
-            (Self::OpenParen, Self::CloseParen)
-                | (Self::OpenBracket, Self::CloseBracket)
-                | (Self::OpenBrace, Self::CloseBrace)
-        )
-    }
-
-    pub const fn is_open_delim(self) -> bool {
-        self.open_delim().is_some()
-    }
-
-    pub const fn is_close_delim(self) -> bool {
-        self.close_delim().is_some()
     }
 }
 
@@ -127,10 +123,4 @@ pub enum DelimOwner {
     StructOrEnum,
     /// Can be set on non-brace delimiters like `vec![]`
     Macro,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct RepairInfo {
-    pub kind: BracketTokenKind,
-    pub owner: Option<DelimOwner>,
 }

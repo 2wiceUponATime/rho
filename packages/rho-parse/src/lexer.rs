@@ -8,10 +8,24 @@ use rho_cursor::Cursor;
 use rho_data_structures::bool_ext::BoolExt;
 use rho_interner::Symbol;
 use rho_lexer::{Base, DocStyle, LiteralKind};
-use rho_macros::Constructor;
-use rho_session::parse::{Diagnostic, IntoDiagnostic, Level, ParseSess};
+use rho_session::parse::ParseSess;
 use rho_span::{BytePos, Span};
-use rustc_literal_escaper::{EscapeError, Mode, check_for_errors};
+use rustc_literal_escaper::{Mode, check_for_errors};
+
+use crate::lexer::errors::{
+    EscapeDiag, InvalidDigits, InvalidLifetime, TooManyHashes, UnexpectedCharacters, Unterminated,
+};
+
+mod errors;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TriviaInfo {
+    pub first_on_line: bool,
+    /// Number of bytes of whitespace directly before this token
+    pub leading_whitespace: u32,
+    /// None if the line started inside a block comment
+    pub indent: Option<NonMaxU32>,
+}
 
 pub struct Lexer<'a> {
     psess: &'a ParseSess,
@@ -25,201 +39,6 @@ pub struct Lexer<'a> {
     lexer: rho_lexer::Lexer<'a>,
     /// The indentation  of the current line in bytes
     indent: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct TriviaInfo {
-    pub first_on_line: bool,
-    /// Number of bytes of whitespace directly before this token
-    pub leading_whitespace: u32,
-    /// None if the line started inside a block comment
-    pub indent: Option<NonMaxU32>,
-}
-
-#[derive(Constructor)]
-struct EscapeDiag {
-    err: EscapeError,
-    span: Span,
-}
-
-impl IntoDiagnostic for EscapeDiag {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(if self.err.is_fatal() {
-                Level::Error
-            } else {
-                Level::Warning
-            })
-            .span(self.span)
-            .message(
-                match self.err {
-                    EscapeError::ZeroChars | EscapeError::MoreThanOneChar => {
-                        "expected exactly one character in literal"
-                    }
-                    EscapeError::LoneSlash => r"expected continuation after `\`",
-                    EscapeError::InvalidEscape => "invalid escape sequence",
-                    EscapeError::BareCarriageReturn
-                    | EscapeError::BareCarriageReturnInRawString => {
-                        r"raw carriage return in string"
-                    }
-                    EscapeError::EscapeOnlyChar => "expected this character to be escaped",
-                    EscapeError::TooShortHexEscape => {
-                        r"expected two digits in hex escape, like `\x4f`"
-                    }
-                    EscapeError::InvalidCharInHexEscape => "invalid hexadecimal digit in escape",
-                    EscapeError::OutOfRangeHexEscape => "character out of ASCII range",
-                    EscapeError::NoBraceInUnicodeEscape => {
-                        r"expected `{` after `\u`, like `\u{20ac}`"
-                    }
-                    EscapeError::InvalidCharInUnicodeEscape => {
-                        "unexpected character in Unicode escape"
-                    }
-                    EscapeError::EmptyUnicodeEscape => "empty Unicode escape",
-                    EscapeError::UnclosedUnicodeEscape => "Unicode escape missing closing `}`",
-                    EscapeError::LeadingUnderscoreUnicodeEscape => {
-                        "leading underscore in Unicode escape"
-                    }
-                    EscapeError::OverlongUnicodeEscape
-                    | EscapeError::LoneSurrogateUnicodeEscape
-                    | EscapeError::OutOfRangeUnicodeEscape => "invalid Unicode character",
-                    EscapeError::UnicodeEscapeInByte => "Unicode escape in byte is not allowed",
-                    EscapeError::NonAsciiCharInByte => "non-ASCII character in byte literal",
-                    EscapeError::NulInCStr => "null character in C string",
-                    EscapeError::UnskippedWhitespaceWarning => "this whitespace is not skipped",
-                    EscapeError::MultipleSkippedLinesWarning => {
-                        r"multiple lines skipped after line ending with `\`"
-                    }
-                }
-                .to_owned(),
-            )
-            .notes(vec![])
-            .build()
-    }
-}
-
-#[derive(Constructor)]
-struct InvalidLifetime {
-    span: Span,
-}
-
-impl IntoDiagnostic for InvalidLifetime {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(Level::Error)
-            .span(self.span)
-            .message("invalid lifetime or label".to_owned())
-            .notes(vec!["lifetimes must be identifiers like `foo`".to_owned()])
-            .build()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum UnterminatedKind {
-    BlockComment,
-    Literal(LitKind),
-}
-
-impl UnterminatedKind {
-    fn message(self) -> String {
-        match self {
-            Self::BlockComment => "missing trailing `*/` to terminate block comment".to_owned(),
-            Self::Literal(kind) => format!("unterminated {} literal", kind.describe()),
-        }
-    }
-}
-
-#[derive(Constructor)]
-struct Unterminated {
-    kind: UnterminatedKind,
-    span: Span,
-}
-
-impl Unterminated {
-    pub fn block_comment(span: Span) -> Self {
-        Self {
-            kind: UnterminatedKind::BlockComment,
-            span,
-        }
-    }
-
-    pub fn literal(kind: LitKind, span: Span) -> Self {
-        Self {
-            kind: UnterminatedKind::Literal(kind),
-            span,
-        }
-    }
-}
-
-impl IntoDiagnostic for Unterminated {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(Level::Error)
-            .span(self.span)
-            .message(self.kind.message())
-            .notes(vec![])
-            .build()
-    }
-}
-
-struct TooManyHashes(Span);
-
-impl IntoDiagnostic for TooManyHashes {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(Level::Error)
-            .span(self.0)
-            .message("too many hashes in raw string literal".to_owned())
-            .notes(vec![
-                "raw strings may be delimited by at most 254 `#` symbols".to_owned(),
-            ])
-            .build()
-    }
-}
-
-#[derive(Constructor)]
-struct UnexpectedCharacters {
-    plural: bool,
-    span: Span,
-}
-
-impl IntoDiagnostic for UnexpectedCharacters {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(Level::Error)
-            .span(self.span)
-            .message(
-                if self.plural {
-                    "unexpected characters"
-                } else {
-                    "unexpected character"
-                }
-                .to_owned(),
-            )
-            .notes(vec![])
-            .build()
-    }
-}
-
-#[derive(Constructor)]
-struct InvalidDigits {
-    plural: bool,
-    base: Base,
-    span: Span,
-}
-
-impl IntoDiagnostic for InvalidDigits {
-    fn into_diagnostic(self, _: &ParseSess) -> Diagnostic {
-        Diagnostic::builder()
-            .level(Level::Error)
-            .span(self.span)
-            .message(format!(
-                "invalid digit{} in {} literal",
-                self.plural.then_some_or_default("s"),
-                self.base.describe(),
-            ))
-            .notes(vec![])
-            .build()
-    }
 }
 
 impl<'a> Lexer<'a> {
@@ -369,17 +188,17 @@ impl<'a> Lexer<'a> {
                         )));
                     }
 
+                    if memchr::memchr(b'\n', self.str_from(start).as_bytes()).is_some() {
+                        // Here, the `let` statement has no meaningful indentation:
+                        //
+                        // ```
+                        // /*
+                        // declare the variable
+                        // */ let foo = 5;
+                        // ```
+                        self.indent = None;
+                    }
                     let Some(doc_style) = doc_style else {
-                        if memchr::memchr(b'\n', self.str_from(start).as_bytes()).is_some() {
-                            // Here, the `let` statement has no meaningful indentation:
-                            //
-                            // ```
-                            // /*
-                            // declare the variable
-                            // */ let foo = 5;
-                            // ```
-                            self.indent = None;
-                        }
                         spacing = Spacing::Alone;
                         leading_whitespace = 0;
                         continue;
@@ -492,7 +311,7 @@ impl<'a> Lexer<'a> {
                         terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
-                    self.psess.emit(TooManyHashes(self.span_from(start)));
+                    self.psess.emit(TooManyHashes::new(self.span_from(start)));
                     (LitKind::StrRaw(u8::MAX), self.intern(""))
                 }
             }
@@ -510,7 +329,7 @@ impl<'a> Lexer<'a> {
                         terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
-                    self.psess.emit(TooManyHashes(self.span_from(start)));
+                    self.psess.emit(TooManyHashes::new(self.span_from(start)));
                     (LitKind::ByteStrRaw(u8::MAX), self.intern(""))
                 }
             }
@@ -528,7 +347,7 @@ impl<'a> Lexer<'a> {
                         terminated.then_some_or_default(1 + n as u32),
                     )
                 } else {
-                    self.psess.emit(TooManyHashes(self.span_from(start)));
+                    self.psess.emit(TooManyHashes::new(self.span_from(start)));
                     (LitKind::CStrRaw(u8::MAX), self.intern(""))
                 }
             }
