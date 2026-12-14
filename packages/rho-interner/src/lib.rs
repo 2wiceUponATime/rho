@@ -43,7 +43,7 @@ impl Symbol {
     pub const fn is_qualifier(self) -> bool {
         matches!(
             self,
-            kw::Pub | kw::Async | kw::Unsafe | kw::Const | kw::Extern
+            kw::Async | kw::Const | kw::Extern | kw::Pub | kw::Unsafe
         )
     }
 }

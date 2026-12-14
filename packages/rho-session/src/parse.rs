@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use bon::Builder;
+use rho_data_structures::const_default::ConstDefault;
 use rho_interner::Interner;
 use rho_span::{Span, source_map::SourceMap};
 
@@ -59,20 +60,14 @@ impl IntoDiagnostic for Diagnostic {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, ConstDefault)]
+#[const_default(new)]
 pub struct Diagnostics {
     pub diagnostics: Vec<Diagnostic>,
     pub max_level: Option<Level>,
 }
 
 impl Diagnostics {
-    pub const fn new() -> Self {
-        Self {
-            diagnostics: vec![],
-            max_level: None,
-        }
-    }
-
     pub fn push(&mut self, d: Diagnostic) {
         self.max_level = Some(match self.max_level {
             Some(prev) => prev.max(d.level),

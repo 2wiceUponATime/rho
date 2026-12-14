@@ -309,9 +309,9 @@ dependencies = [
 name = "rho-ast"
 version = "0.1.0"
 dependencies = [
+ "rho-data-structures",
  "rho-debug",
  "rho-interner",
- "rho-macros",
  "rho-span",
 ]
 
@@ -326,6 +326,7 @@ dependencies = [
  "derive-where",
  "easy-ext",
  "nonmax",
+ "rho-macros",
 ]
 
 [[package]]
@@ -385,6 +386,8 @@ dependencies = [
 name = "rho-macros"
 version = "0.1.0"
 dependencies = [
+ "darling",
+ "heck",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -405,7 +408,6 @@ dependencies = [
  "rho-debug",
  "rho-interner",
  "rho-lexer",
- "rho-macros",
  "rho-session",
  "rho-span",
  "rustc-literal-escaper",
@@ -416,6 +418,7 @@ name = "rho-session"
 version = "0.1.0"
 dependencies = [
  "bon",
+ "rho-data-structures",
  "rho-interner",
  "rho-span",
 ]
@@ -425,6 +428,7 @@ name = "rho-span"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "rho-data-structures",
  "rho-debug",
  "unicode-segmentation",
 ]

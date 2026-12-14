@@ -6,13 +6,17 @@ use std::{
 
 use derive_where::derive_where;
 use nonmax::NonMaxU32;
+use rho_macros::ConstDefault;
 
 #[derive_where(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key<T>(NonMaxU32, PhantomData<fn() -> T>);
 
 impl<T> Key<T> {
-    pub fn new(value: u32) -> Option<Self> {
-        Some(Self(NonMaxU32::new(value)?, PhantomData))
+    pub const fn new(value: u32) -> Option<Self> {
+        match NonMaxU32::new(value) {
+            Some(x) => Some(Self(x, PhantomData)),
+            None => None,
+        }
     }
 
     pub fn from_index(index: usize) -> Option<Self> {
@@ -24,16 +28,13 @@ impl<T> Key<T> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, ConstDefault)]
+#[const_default(new)]
 pub struct ParentTree<T> {
     items: Vec<(T, Option<Key<T>>)>,
 }
 
 impl<T> ParentTree<T> {
-    pub const fn new() -> Self {
-        Self { items: vec![] }
-    }
-
     pub fn push(&mut self, item: T, parent: Option<Key<T>>) -> Key<T> {
         let idx = self.items.len();
         self.items.push((item, parent));

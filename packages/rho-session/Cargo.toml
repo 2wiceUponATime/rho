@@ -5,5 +5,6 @@ edition = "2024"
 
 [dependencies]
 bon = "3.10.3"
+rho-data-structures = { version = "0.1.0", path = "../rho-data-structures" }
 rho-interner = { version = "0.1.0", path = "../rho-interner" }
 rho-span = { version = "0.1.0", path = "../rho-span" }

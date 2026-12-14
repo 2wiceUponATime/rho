@@ -1,5 +1,7 @@
 use std::{borrow::Cow, path::PathBuf};
 
+use rho_data_structures::const_default::ConstDefault;
+
 use crate::{BytePos, RelativeBytePos};
 
 pub enum SourceLocation {
@@ -91,16 +93,13 @@ impl SourceFile {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, ConstDefault)]
+#[const_default(new)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
 }
 
 impl SourceMap {
-    pub const fn new() -> Self {
-        Self { files: vec![] }
-    }
-
     /// Returns a reference to the last file in the source map.
     #[inline]
     pub fn last_file(&self) -> Option<&SourceFile> {

@@ -2,9 +2,9 @@
 
 // Derived from `rustc_ast::token`
 
+use rho_data_structures::Constructor;
 use rho_debug::DebugWith;
 use rho_interner::Symbol;
-use rho_macros::Constructor;
 use rho_span::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DebugWith)]
